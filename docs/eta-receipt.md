@@ -1,6 +1,6 @@
 # Egyptian Tax Authority (ETA) e-Receipt — Future Optional Module
 
-**Status:** **OUT of v1.** Post-delivery optional module (paid extra), **disabled by default per store** (`store_settings.eta_enabled = false`).
+**Status:** **OUT of v1.** Post-delivery optional module (paid extra), **disabled by default per store** (`store_features` row `feature_key = 'eta_receipt'`, `enabled = false`).
 
 ---
 
@@ -18,7 +18,8 @@ To avoid breaking migrations if a store later enables the paid ETA add-on, only 
 
 - **`products`:** `vat_rate_bps` (integer, default `0`), optional `item_code` (`TEXT NULL`, for future GS1/EGS mapping)
 - **`sale_items`:** snapshot of `vat_rate_bps` (default `0`) and `vat_amount_piastres` (integer piastres, default `0`)
-- **`store_settings`:** `prices_include_vat` (`BOOLEAN DEFAULT false`), optional `tax_registration_number` (`TEXT NULL`), and `eta_enabled` (`BOOLEAN DEFAULT false`, with zero code behind it in v1)
+- **`store_settings`:** `prices_include_vat` (`BOOLEAN DEFAULT false`), optional `tax_registration_number` (`TEXT NULL`)
+- **`store_features`:** `feature_key = 'eta_receipt'` (`enabled = false` by default, zero ETA code behind it in v1)
 - **`pos_terminals` table:** tracks cashier PCs per store
 
 **Explicitly excluded from v1:** No `eta_uuid`, `previous_uuid`, chaining columns, or `eta_submission_queue` table are added now.

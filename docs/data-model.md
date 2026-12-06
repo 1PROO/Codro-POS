@@ -2,6 +2,7 @@
 
 **Database:** PostgreSQL 16+ with Drizzle ORM  
 **Money Rule:** All monetary amounts in integer piastres (`BIGINT`, `100 piastres = 1 EGP`), currency `EGP`. Never floats.  
+**Quantity Rule:** All stock quantities, movement deltas, sale line quantities, and low-stock thresholds use `NUMERIC(12,3)` (exact fixed-point, up to 3 decimal places). Compute in TypeScript using exact milli-units (`bigint`) — never floats.  
 **Multi-Tenancy Rule:** Every child table includes `store_id UUID NOT NULL REFERENCES stores(id)`. All composite indexes start with `store_id`.  
 **Deletion Rule:** Soft delete only (`deleted_at TIMESTAMPTZ NULL`) on business entities (`users`, `pos_terminals`, `categories`, `products`, `product_barcodes`, `sales`, `customers`, `suppliers`).
 
@@ -12,6 +13,8 @@
 ```mermaid
 erDiagram
     stores ||--|| store_settings : "has"
+    stores ||--o{ store_features : "configures"
+    stores ||--o{ scale_barcode_configs : "parses_scales"
     stores ||--o{ users : "employs"
     stores ||--o{ pos_terminals : "operates"
     stores ||--o{ categories : "organizes"
@@ -53,47 +56,88 @@ erDiagram
 | `id` | `UUID` | PK |
 | `store_id` | `UUID` | `NOT NULL UNIQUE REFERENCES stores(id)` |
 | `allow_negative_stock` | `BOOLEAN` | `NOT NULL DEFAULT false` |
-| `default_low_stock_threshold` | `INTEGER` | `NOT NULL DEFAULT 5 CHECK >= 0` |
+| `default_low_stock_threshold` | `NUMERIC(12,3)` | `NOT NULL DEFAULT 5.000 CHECK >= 0` |
 | `max_cashier_discount_bps` | `INTEGER` | `NOT NULL DEFAULT 0 CHECK >= 0 AND <= 10000` |
 | `prices_include_vat` | `BOOLEAN` | `NOT NULL DEFAULT false` *(v1 hook)* |
 | `tax_registration_number` | `TEXT` | `NULL` *(optional v1 hook)* |
-| `eta_enabled` | `BOOLEAN` | `NOT NULL DEFAULT false` *(no code behind it in v1)* |
 | `receipt_header_ar` | `TEXT` | `NULL` |
 | `receipt_footer_ar` | `TEXT` | `NULL` |
 | `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` |
 
-### 2.3 `users` & `sessions`
+*(Note: `eta_enabled` lives solely in `store_features` under `feature_key = 'eta_receipt'` so there is one source of truth for feature toggles.)*
+
+### 2.3 `store_features` (Per-Store Feature Toggles)
+| Column | Type | Constraints / Notes |
+|---|---|---|
+| `id` | `UUID` | PK |
+| `store_id` | `UUID` | `NOT NULL REFERENCES stores(id)` |
+| `feature_key` | `TEXT` | `NOT NULL CHECK IN ('weighted_items','credit_sales','returns','suppliers_purchases','stocktake','price_checker','public_catalog','eta_receipt')` |
+| `enabled` | `BOOLEAN` | `NOT NULL DEFAULT false` |
+| `enabled_at` | `TIMESTAMPTZ` | `NULL` |
+| `enabled_by` | `UUID` | `NULL REFERENCES users(id)` |
+| `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` |
+
+- **Constraint:** `UNIQUE (store_id, feature_key)`.
+- **Core features (never toggled, always ON):** `sales`, `shifts`, `products`, `stock`, `reports`, `receipts`.
+- **Default values for a new store:**
+  - `false` (off until owner enables): `weighted_items`, `credit_sales`, `price_checker`, `public_catalog`, `eta_receipt`.
+  - `true` (on when feature ships, owner can disable): `returns`, `suppliers_purchases`, `stocktake`.
+- **Governance:** Only `owner` may mutate `store_features`; every change writes an `audit_logs` row. Phase 10 licensing may also lock paid features server-side. Data model tables for all features always exist; toggles control server-side behavior (`403 FEATURE_DISABLED` when off).
+
+### 2.4 `scale_barcode_configs` (Per-Store Weighted Scale Formats)
+| Column | Type | Constraints / Notes |
+|---|---|---|
+| `id` | `UUID` | PK |
+| `store_id` | `UUID` | `NOT NULL REFERENCES stores(id)` |
+| `name` | `TEXT` | `NOT NULL` (e.g., `"Deli Scale A"`) |
+| `prefix` | `TEXT` | `NOT NULL` (e.g., `"20"`, `"21"`) |
+| `barcode_length` | `INTEGER` | `NOT NULL DEFAULT 13 CHECK >= 8` |
+| `product_code_length` | `INTEGER` | `NOT NULL CHECK > 0` |
+| `value_type` | `TEXT` | `NOT NULL CHECK IN ('weight','price')` |
+| `value_length` | `INTEGER` | `NOT NULL CHECK > 0` |
+| `value_decimals` | `INTEGER` | `NOT NULL CHECK >= 0 AND <= 4` |
+| `has_check_digit` | `BOOLEAN` | `NOT NULL DEFAULT true` |
+| `is_active` | `BOOLEAN` | `NOT NULL DEFAULT true` |
+| `created_at` / `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` |
+
+- **Index:** `UNIQUE (store_id, prefix) WHERE is_active = true`.
+- **Supported weighted entry modes (when `weighted_items` toggle is enabled):**
+  - **(a) Scan scale-printed label:** POS matches barcode prefix against active `scale_barcode_configs`, extracts `product_code` + encoded weight (or encoded price -> derived quantity or exact line price), and applies check-digit validation when `has_check_digit = true`.
+  - **(b) Manual weight entry:** Cashier scans/selects a `sold_by = 'weight'` product and types the decimal weight (up to 3 decimals, e.g., `0.350` kg).
+
+### 2.5 `users` & `sessions`
 - **`users`**: `id (PK)`, `store_id (FK)`, `username (TEXT NOT NULL)`, `full_name (TEXT NOT NULL)`, `role (TEXT CHECK IN ('owner','manager','cashier'))`, `password_hash (TEXT NOT NULL)`, `is_active (BOOLEAN DEFAULT true)`, `deleted_at (TIMESTAMPTZ NULL)`, `created_at`, `updated_at`.
   - **Index:** `UNIQUE (store_id, username) WHERE deleted_at IS NULL`.
 - **`sessions`**: `id (PK)`, `store_id (FK)`, `user_id (FK users)`, `token_hash (TEXT NOT NULL UNIQUE)`, `expires_at (TIMESTAMPTZ NOT NULL)`, `revoked_at (TIMESTAMPTZ NULL)`, `ip_address (TEXT)`, `user_agent (TEXT)`, `created_at`.
   - **Indexes:** `(store_id, user_id)`, `(expires_at)`.
 
-### 2.4 `pos_terminals`
+### 2.6 `pos_terminals`
 - `id (PK)`, `store_id (FK)`, `name (TEXT NOT NULL)`, `device_code (TEXT NOT NULL)`, `is_active (BOOLEAN DEFAULT true)`, `deleted_at (TIMESTAMPTZ NULL)`, `created_at`, `updated_at`.
 - **Index:** `UNIQUE (store_id, device_code) WHERE deleted_at IS NULL`.
 
-### 2.5 `categories`
+### 2.7 `categories`
 - `id (PK)`, `store_id (FK)`, `name_ar (TEXT NOT NULL)`, `name_en (TEXT NULL)`, `slug (TEXT NOT NULL)`, `sort_order (INTEGER DEFAULT 0)`, `deleted_at (TIMESTAMPTZ NULL)`, `created_at`, `updated_at`.
 - **Index:** `UNIQUE (store_id, slug) WHERE deleted_at IS NULL`.
 
-### 2.6 `products`
+### 2.8 `products`
 | Column | Type | Constraints / Notes |
 |---|---|---|
 | `id` | `UUID` | PK |
 | `store_id` | `UUID` | `NOT NULL REFERENCES stores(id)` |
 | `category_id` | `UUID` | `NULL REFERENCES categories(id)` |
-| `sku` | `TEXT` | `NOT NULL` |
+| `sku` | `TEXT` | `NOT NULL` *(also matched by scale `product_code`)* |
 | `name_ar` | `TEXT` | `NOT NULL` |
 | `name_en` | `TEXT` | `NULL` |
 | `description` | `TEXT` | `NULL` *(public catalog field)* |
 | `images` | `JSONB` | `NOT NULL DEFAULT '[]'` *(public catalog URLs)* |
 | `slug` | `TEXT` | `NOT NULL` *(public catalog field)* |
 | `is_published` | `BOOLEAN` | `NOT NULL DEFAULT false` *(public catalog gate)* |
-| `cost_price_piastres` | `BIGINT` | `NOT NULL CHECK >= 0` *(owner/manager only)* |
-| `selling_price_piastres` | `BIGINT` | `NOT NULL CHECK >= 0` |
-| `unit_type` | `TEXT` | `NOT NULL DEFAULT 'EA'` |
+| `sold_by` | `TEXT` | `NOT NULL DEFAULT 'unit' CHECK IN ('unit','weight')` |
+| `unit_type` | `TEXT` | `NOT NULL DEFAULT 'piece' CHECK IN ('piece','kg','g')` |
+| `cost_price_piastres` | `BIGINT` | `NOT NULL CHECK >= 0` *(per `unit_type`; owner/manager only)* |
+| `selling_price_piastres` | `BIGINT` | `NOT NULL CHECK >= 0` *(per `unit_type`)* |
 | `track_inventory` | `BOOLEAN` | `NOT NULL DEFAULT true` |
-| `low_stock_threshold` | `INTEGER` | `NULL CHECK >= 0` |
+| `low_stock_threshold` | `NUMERIC(12,3)` | `NULL CHECK >= 0` |
 | `vat_rate_bps` | `INTEGER` | `NOT NULL DEFAULT 0 CHECK >= 0` *(future tax hook, 0 in v1)* |
 | `item_code` | `TEXT` | `NULL` *(optional future GS1/EGS hook)* |
 | `deleted_at` | `TIMESTAMPTZ` | `NULL` |
@@ -101,33 +145,33 @@ erDiagram
 
 - **Indexes:** `UNIQUE (store_id, sku) WHERE deleted_at IS NULL`, `UNIQUE (store_id, slug) WHERE deleted_at IS NULL`, `INDEX (store_id, is_published) WHERE deleted_at IS NULL`, `INDEX (store_id, category_id)`.
 
-### 2.7 `product_barcodes`
-- `id (PK)`, `store_id (FK)`, `product_id (FK products)`, `barcode (TEXT NOT NULL)`, `pack_quantity (INTEGER NOT NULL DEFAULT 1 CHECK > 0)`, `is_primary (BOOLEAN DEFAULT false)`, `deleted_at (TIMESTAMPTZ NULL)`, `created_at`.
+### 2.9 `product_barcodes`
+- `id (PK)`, `store_id (FK)`, `product_id (FK products)`, `barcode (TEXT NOT NULL)`, `pack_quantity (NUMERIC(12,3) NOT NULL DEFAULT 1.000 CHECK > 0)`, `is_primary (BOOLEAN DEFAULT false)`, `deleted_at (TIMESTAMPTZ NULL)`, `created_at`.
 - **Indexes:** B-tree `UNIQUE (store_id, barcode) WHERE deleted_at IS NULL`, `INDEX (store_id, product_id)`.
 
-### 2.8 `stock_levels` & `stock_movements`
-- **`stock_levels`**: `id (PK)`, `store_id (FK)`, `product_id (FK products)`, `quantity (INTEGER NOT NULL DEFAULT 0)`, `updated_at`.
+### 2.10 `stock_levels` & `stock_movements`
+- **`stock_levels`**: `id (PK)`, `store_id (FK)`, `product_id (FK products)`, `quantity (NUMERIC(12,3) NOT NULL DEFAULT 0.000)`, `updated_at`.
   - **Index:** `UNIQUE (store_id, product_id)`.
-- **`stock_movements`**: `id (PK)`, `store_id (FK)`, `product_id (FK products)`, `movement_type (TEXT CHECK IN ('sale','purchase','return','adjustment','void','stocktake'))`, `quantity_delta (INTEGER NOT NULL)`, `quantity_before (INTEGER NOT NULL)`, `quantity_after (INTEGER NOT NULL)`, `unit_cost_piastres (BIGINT NULL)`, `reference_type (TEXT NOT NULL)`, `reference_id (UUID NOT NULL)`, `reason (TEXT NULL)`, `created_by (UUID NOT NULL REFERENCES users(id))`, `created_at`.
+- **`stock_movements`**: `id (PK)`, `store_id (FK)`, `product_id (FK products)`, `movement_type (TEXT CHECK IN ('sale','purchase','return','adjustment','void','stocktake'))`, `quantity_delta (NUMERIC(12,3) NOT NULL)`, `quantity_before (NUMERIC(12,3) NOT NULL)`, `quantity_after (NUMERIC(12,3) NOT NULL)`, `unit_cost_piastres (BIGINT NULL)`, `reference_type (TEXT NOT NULL)`, `reference_id (UUID NOT NULL)`, `reason (TEXT NULL)`, `created_by (UUID NOT NULL REFERENCES users(id))`, `created_at`.
   - **Indexes:** `(store_id, product_id, created_at DESC)`, `(store_id, reference_type, reference_id)`.
 
-### 2.9 `store_sequences` (Gap-Free Invoice Numbering)
+### 2.11 `store_sequences` (Gap-Free Invoice Numbering)
 - `store_id (UUID NOT NULL REFERENCES stores(id))`, `sequence_type (TEXT NOT NULL CHECK IN ('invoice','return_invoice'))`, `last_value (BIGINT NOT NULL DEFAULT 0)`, `updated_at`.
 - **PK:** `(store_id, sequence_type)`.
 
-### 2.10 `shifts`
+### 2.12 `shifts`
 - `id (PK)`, `store_id (FK)`, `terminal_id (UUID NULL REFERENCES pos_terminals(id))`, `cashier_id (UUID NOT NULL REFERENCES users(id))`, `status (TEXT CHECK IN ('open','closed'))`, `opened_at`, `closed_at (NULL)`, `opening_cash_piastres (BIGINT >= 0)`, `expected_cash_piastres (BIGINT NULL)`, `counted_cash_piastres (BIGINT NULL)`, `cash_difference_piastres (BIGINT NULL)`, `notes (TEXT NULL)`, `created_at`.
 - **Indexes:** `UNIQUE (store_id, cashier_id) WHERE status = 'open'`, `INDEX (store_id, opened_at DESC)`.
 
-### 2.11 `sales`, `sale_items`, `sale_payments`
+### 2.13 `sales`, `sale_items`, `sale_payments`
 - **`sales`**: `id (PK)`, `store_id (FK)`, `shift_id (FK shifts)`, `terminal_id (UUID NULL REFERENCES pos_terminals(id))`, `cashier_id (FK users)`, `invoice_number (BIGINT NOT NULL)`, `idempotency_key (TEXT NOT NULL)`, `status (TEXT CHECK IN ('completed','voided','partially_refunded','refunded'))`, `payment_method (TEXT CHECK IN ('cash','card','mixed','credit'))`, `subtotal_piastres (BIGINT >= 0)`, `discount_piastres (BIGINT >= 0)`, `vat_total_piastres (BIGINT NOT NULL DEFAULT 0)`, `total_piastres (BIGINT >= 0)`, `paid_piastres (BIGINT >= 0)`, `change_piastres (BIGINT >= 0)`, `total_cost_piastres (BIGINT >= 0)`, `gross_profit_piastres (BIGINT NOT NULL)`, `voided_by (UUID NULL REFERENCES users(id))`, `voided_at (TIMESTAMPTZ NULL)`, `void_reason (TEXT NULL)`, `deleted_at (TIMESTAMPTZ NULL)`, `created_at`.
   - **Indexes:** `UNIQUE (store_id, invoice_number)`, `UNIQUE (store_id, idempotency_key)`, `INDEX (store_id, cashier_id, created_at DESC)`, `INDEX (store_id, shift_id)`.
-- **`sale_items`**: `id (PK)`, `store_id (FK)`, `sale_id (FK sales)`, `product_id (FK products)`, `product_name_snapshot_ar (TEXT NOT NULL)`, `barcode_snapshot (TEXT NULL)`, `quantity (INTEGER NOT NULL CHECK > 0)`, `unit_price_piastres (BIGINT NOT NULL CHECK >= 0)`, `unit_cost_piastres (BIGINT NOT NULL CHECK >= 0)`, `discount_piastres (BIGINT NOT NULL DEFAULT 0 CHECK >= 0)`, `vat_rate_bps (INTEGER NOT NULL DEFAULT 0)`, `vat_amount_piastres (BIGINT NOT NULL DEFAULT 0)`, `line_total_piastres (BIGINT NOT NULL CHECK >= 0)`, `line_cost_piastres (BIGINT NOT NULL CHECK >= 0)`, `line_profit_piastres (BIGINT NOT NULL)`, `created_at`.
-  - **Index:** `(store_id, sale_id)`.
+- **`sale_items`**: `id (PK)`, `store_id (FK)`, `sale_id (FK sales)`, `product_id (FK products)`, `product_name_snapshot_ar (TEXT NOT NULL)`, `barcode_snapshot (TEXT NULL)`, `quantity (NUMERIC(12,3) NOT NULL CHECK > 0)`, `unit_price_piastres (BIGINT NOT NULL CHECK >= 0)`, `unit_cost_piastres (BIGINT NOT NULL CHECK >= 0)`, `discount_piastres (BIGINT NOT NULL DEFAULT 0 CHECK >= 0)`, `vat_rate_bps (INTEGER NOT NULL DEFAULT 0)`, `vat_amount_piastres (BIGINT NOT NULL DEFAULT 0)`, `line_total_piastres (BIGINT NOT NULL CHECK >= 0)`, `line_cost_piastres (BIGINT NOT NULL CHECK >= 0)`, `line_profit_piastres (BIGINT NOT NULL)`, `created_at`.
+  - **Index:** `(store_id, sale_id)`. *(Server Zod enforces integer quantity when `product.sold_by = 'unit'`.)*
 - **`sale_payments`**: `id (PK)`, `store_id (FK)`, `sale_id (FK sales)`, `method (TEXT CHECK IN ('cash','card','credit'))`, `amount_piastres (BIGINT NOT NULL CHECK > 0)`, `reference (TEXT NULL)`, `created_at`.
   - **Index:** `(store_id, sale_id)`.
 
-### 2.12 `audit_logs`
+### 2.14 `audit_logs`
 - `id (PK)`, `store_id (FK)`, `actor_id (FK users)`, `approver_id (UUID NULL REFERENCES users(id))`, `action (TEXT NOT NULL)`, `entity_type (TEXT NOT NULL)`, `entity_id (UUID NOT NULL)`, `metadata (JSONB NOT NULL DEFAULT '{}')`, `ip_address (TEXT NULL)`, `created_at`.
 - **Indexes:** `(store_id, created_at DESC)`, `(store_id, entity_type, entity_id)`.
 
@@ -137,34 +181,57 @@ erDiagram
 
 *(Note: No ETA chaining columns or ETA queue tables are included in this model.)*
 
-- **Phase 7 (Returns/Voids):** `sale_returns` (`store_id`, `original_sale_id`, `return_invoice_number`, `idempotency_key`, `approved_by`, `total_refund_piastres`), `sale_return_items` (`store_id`, `sale_return_id`, `sale_item_id`, `quantity`, `refund_amount_piastres`).
-- **Phase 8 (Suppliers, Credit, Stocktake):** `suppliers`, `purchases`, `purchase_items`, `customers`, `customer_ledger` (credit `آجل` balance entries inside locked transactions).
-- **Phase 12 (Cloud Sync & Public API):** `sync_outbox` (`store_id`, `event_id`, `entity_type`, `entity_id`, `payload`, `synced_at`), `store_api_keys` (`store_id`, `key_hash`, `revoked_at`).
+- **Phase 7 (`returns` toggle):** `sale_returns` (`store_id`, `original_sale_id`, `return_invoice_number`, `idempotency_key`, `approved_by`, `total_refund_piastres`), `sale_return_items` (`store_id`, `sale_return_id`, `sale_item_id`, `quantity NUMERIC(12,3)`, `refund_amount_piastres`).
+- **Phase 8 (`suppliers_purchases`, `credit_sales`, `stocktake` toggles):** `suppliers`, `purchases`, `purchase_items`, `customers` (`credit_limit_piastres`), `customer_ledger` (credit `آجل` balance entries inside locked transactions).
+- **Phase 12 (`public_catalog` toggle):** `sync_outbox` (`store_id`, `event_id`, `entity_type`, `entity_id`, `payload`, `synced_at`), `store_api_keys` (`store_id`, `key_hash`, `revoked_at`).
 
 ---
 
-## 4. Single Selling-Price Function
+## 4. Shared Price & Line-Total Rounding Functions
 
-All price lookups (POS cart, Phase 11 Price Checker, Phase 12 Cloud Sync) must call one shared server function:
-
+### 4.1 Single Selling-Price Function
+All price lookups (POS cart, Phase 11 Price Checker, Phase 12 Cloud Sync) call one shared server function:
 ```ts
 getCurrentPrice(productId: string, storeId: string, db: DbOrTx): Promise<{
   sellingPricePiastres: number;
   vatRateBps: number;
+  unitType: 'piece' | 'kg' | 'g';
 }>
 ```
 
-No route or UI component may compute or store an independent selling price rule outside this function.
+### 4.2 Single Line-Total Rounding Rule (Half-Up to Whole Piastres)
+Every line total and line cost calculation (POS checkout, weighted items, returns, EOD checks) uses **one shared pure function** in `packages/shared` using integer `bigint` milli-units (`quantityMilli = round(qty * 1000)` parsed strictly from decimal string, zero floats):
+
+```ts
+export function calculateLineTotalPiastres(
+  quantityMilli: bigint,
+  unitPricePiastres: bigint
+): bigint {
+  // Half-up rounding to whole piastres: floor((qty_milli * price + 500) / 1000)
+  return (quantityMilli * unitPricePiastres + 500n) / 1000n;
+}
+```
+- **Example:** `0.335` kg (`335n` milli-kg) × `12500n` piastres/kg (`125.00 EGP`) = `(4_187_500n + 500n) / 1000n = 4188n` piastres (`41.88 EGP`).
+- **Line cost:** Uses the exact same formula with `unitCostPiastres`, and `line_profit_piastres = line_total_piastres - line_discount_piastres - line_cost_piastres`.
 
 ---
 
-## 5. Hard-Requirement Mechanisms & Test Specifications
+## 5. Hard-Requirement Mechanisms, Lock Order & Test Specifications
 
-### 5.1 Concurrent Last-Unit Sale (`FOR UPDATE` Row Lock)
-**Mechanism:** Inside a single PostgreSQL `BEGIN` transaction in `createSale()`:
-1. Check `idempotency_key` (see 5.2).
-2. Deduplicate and **sort `product_id`s ascending** (`ORDER BY product_id ASC`) to prevent AB-BA deadlocks across concurrent multi-item carts.
-3. Lock rows:
+### 5.1 Exact Lock Order & Concurrent Stock Locking (`createSale`)
+Inside a single PostgreSQL `BEGIN` transaction, `createSale()` acquires locks strictly in this order:
+1. **Advisory transaction lock FIRST (Idempotency):**
+   ```sql
+   SELECT pg_advisory_xact_lock(hashtextextended($storeId::text || ':' || $idempotencyKey, 0));
+   ```
+   *(Automatically released on `COMMIT`/`ROLLBACK`. Serializes duplicate requests carrying the same `(store_id, idempotency_key)` before any stock or sequence lock is taken.)*
+2. **Idempotency lookup SECOND:**
+   ```sql
+   SELECT * FROM sales WHERE store_id = $1 AND idempotency_key = $2;
+   ```
+   If found, `COMMIT` immediately and return the existing sale + items without touching stock or `store_sequences`.
+3. **Stock row lock THIRD (deterministic order prevents deadlocks):**
+   Deduplicate and sort `product_id`s ascending (`ORDER BY product_id ASC`), then lock:
    ```sql
    SELECT product_id, quantity
    FROM stock_levels
@@ -172,37 +239,42 @@ No route or UI component may compute or store an independent selling price rule 
    ORDER BY product_id ASC
    FOR UPDATE;
    ```
-4. Verify `quantity >= requestedQty` for every `track_inventory = true` item (unless `store_settings.allow_negative_stock = true`). If insufficient, `ROLLBACK` and return `409 INSUFFICIENT_STOCK` naming the product.
-5. Lock `store_sequences` (`FOR UPDATE`) and increment `invoice_number`.
-6. Insert `sales`, `sale_items` (with `unit_price_piastres` and `unit_cost_piastres` snapshots), `sale_payments`, update `stock_levels`, and insert `stock_movements`. `COMMIT`.
+   Verify `quantity >= requestedQty` for every `track_inventory = true` item (unless `store_settings.allow_negative_stock = true`). If insufficient, `ROLLBACK` and return `409 INSUFFICIENT_STOCK`.
+4. **Sequence lock FOURTH (gap-free invoice number):**
+   ```sql
+   SELECT last_value FROM store_sequences
+   WHERE store_id = $1 AND sequence_type = 'invoice'
+   FOR UPDATE;
+   ```
+   Increment `last_value` by `1` and update `store_sequences`.
+5. **Write & Commit:** Insert `sales`, `sale_items`, `sale_payments`, update `stock_levels`, insert `stock_movements`, and `COMMIT`.
 
-*(Trade-off note: `SELECT ... FOR UPDATE` with deterministic ordering blocks only colliding products without forcing retries on unrelated carts, unlike `SERIALIZABLE` which aborts non-colliding transactions under predicate lock contention.)*
+**Required Concurrency Tests (Vitest — two independent DB connections):**
+- **Unit last-item race:** Seed `quantity = 1.000`. Fire `Promise.allSettled([saleA, saleB])` with distinct `idempotency_key`s each buying `1`. Assert: **1 fulfilled (`201`), 1 rejected (`409 INSUFFICIENT_STOCK`)**, final `stock_levels.quantity === '0.000'`, `COUNT(sales) === 1`, `COUNT(stock_movements) === 1`.
+- **Fractional stock race:** Seed weighted product (`sold_by = 'weight'`, `unit_type = 'kg'`) with `quantity = 1.000`. Fire `Promise.allSettled([saleA, saleB])` with distinct `idempotency_key`s each selling `0.600` kg. Assert: **1 fulfilled (`201`, final stock `'0.400'`), 1 rejected (`409 INSUFFICIENT_STOCK`)**, stock never goes negative, `COUNT(sales) === 1`, `COUNT(stock_movements) === 1`.
+
+### 5.2 Race-Free Idempotency Key (Double-Click / Retry Protection)
+**Mechanism:** Because Step 1 takes `pg_advisory_xact_lock(hashtextextended(store_id || ':' || idempotency_key, 0))` at the **start** of the transaction, the second concurrent request waits until the first commits, then reads the committed sale row in Step 2 and returns it cleanly. `UNIQUE (store_id, idempotency_key)` on `sales` acts as an additional DB integrity backstop.
 
 **Required Concurrency Test (Vitest):**
-- Seed product with `stock_levels.quantity = 1` and `allow_negative_stock = false`.
-- Fire two simultaneous `createSale` calls on separate DB connections via `Promise.allSettled([saleA, saleB])` with distinct `idempotency_key`s.
-- Assert: **1 fulfilled (`201`), 1 rejected (`409 INSUFFICIENT_STOCK`)**, final `stock_levels.quantity === 0`, `COUNT(sales) === 1`, `COUNT(stock_movements) === 1`.
-
-### 5.2 Idempotency Key (Double-Click / Retry Protection)
-**Mechanism:** `sales` enforces `UNIQUE (store_id, idempotency_key)`. Inside the sale transaction, insert or lookup on `(store_id, idempotency_key)` first (or handle unique conflict / advisory-free pre-check inside TX); if already completed, immediately return the stored sale without deducting stock or incrementing `store_sequences`.
-
-**Required Concurrency Test (Vitest):**
-- Fire two simultaneous `createSale` requests with the **same** `idempotency_key`.
-- Assert: both return the identical `sale.id` and `invoice_number`, stock decremented only once, `COUNT(sales) === 1`.
+- Seed product with `stock_levels.quantity = 1.000`.
+- Fire two simultaneous `createSale` calls on separate DB connections with the **same** `idempotency_key`.
+- Assert: **both return `201`/`200` with the exact same `sale.id` and `invoice_number`, NEITHER returns `409`**, stock is deducted **once** (`quantity === '0.000'`), `COUNT(sales) === 1`, `COUNT(stock_movements) === 1`.
 
 ### 5.3 Gap-Free Sequential Invoice Numbers
-**Mechanism:** `SELECT last_value FROM store_sequences WHERE store_id = $1 AND sequence_type = 'invoice' FOR UPDATE` inside the sale transaction; increment by 1 and update `last_value`. If the transaction rolls back on stock/validation failure, `last_value` rolls back too — zero gaps.
+**Mechanism:** Step 4 locks `store_sequences` inside the transaction (never PostgreSQL `SEQUENCE`, which leaves gaps on rollback). Any validation/stock failure rolls back `last_value` cleanly.
 
 **Required Concurrency Test (Vitest):**
 - Run 10 concurrent `createSale` calls where 3 fail validation or stock checks.
-- Assert: the 7 committed sales have exact sequential `invoice_number`s `1..7` with zero gaps.
+- Assert: the 7 committed sales have contiguous `invoice_number`s `1..7` with zero gaps.
 
-### 5.4 Server-Side RBAC & IDOR Protection
+### 5.4 Server-Side RBAC, IDOR & Feature Toggle Enforcement
 **Mechanism:**
-- Role middleware guards every endpoint on the server.
-- Cashier DTO mapper explicitly selects only non-cost columns (never `cost_price_piastres`, `total_cost_piastres`, `gross_profit_piastres`).
-- Cashier shift/sale list queries hardcode `AND cashier_id = session.userId` when `session.role === 'cashier'`.
+- Auth/role middleware checks session & role on the server.
+- Feature-toggle middleware checks `store_features` on the server for gated routes and returns `403 FEATURE_DISABLED` when disabled.
+- Cashier DTO mapper omits `cost_price_piastres`, `total_cost_piastres`, `gross_profit_piastres`.
+- Cashier shift/sale endpoints hardcode `AND cashier_id = session.userId`.
 
 **Required Security Tests (Vitest):**
-- Cashier requesting `GET /api/reports/eod`, `POST /api/products`, or `GET /api/shifts/:otherCashierShiftId` receives `403`/`404`.
-- Cashier product/sale JSON payloads asserted to have zero cost/profit properties (`'costPricePiastres' in body === false`).
+- Cashier requesting `/api/reports/eod`, `POST /api/products`, or `/api/shifts/:otherCashierShiftId` receives `403`/`404`; product/sale payloads contain zero cost/profit keys.
+- Calling a weighted/credit/etc. endpoint when its `store_features.enabled = false` returns `403 FEATURE_DISABLED`; non-owner calling `PATCH /api/store/features/:key` returns `403`; owner toggle creates an `audit_logs` entry.

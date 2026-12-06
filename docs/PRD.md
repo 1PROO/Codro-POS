@@ -3,7 +3,8 @@
 **Status:** Draft (Phase 0 Planning)  
 **Target Market:** Egyptian supermarkets & grocery stores  
 **Primary Language / Direction:** Arabic-first UI (`RTL`), English secondary `[ASSUMPTION]`  
-**Currency:** EGP (stored strictly as integer piastres / قروش — never floats)
+**Currency:** EGP (stored strictly as integer piastres / قروش — never floats)  
+**First Real Pilot Milestone:** After **Phase 7 (Returns/Refunds)**
 
 ---
 
@@ -11,8 +12,8 @@
 
 Codro POS is a desktop-first Point of Sale system built for Egyptian supermarkets operating 1 Main PC and 1+ Cashier PCs on a local store network (LAN).
 
-- **Initial setup:** Store adds products once using a USB HID barcode scanner (`keyboard + Enter`), recording purchase (cost) price, selling price, and initial stock quantity (or via CSV import).
-- **Concurrent selling:** Multiple cashier stations scan barcodes and sell simultaneously against **one shared store database**.
+- **Initial setup:** Store adds products once using a USB HID barcode scanner (`keyboard + Enter`) or CSV import, recording cost price, selling price (per `piece`, `kg`, or `g`), and stock quantity (`NUMERIC(12,3)`).
+- **Concurrent selling:** Multiple cashier stations scan unit or weighted barcodes and sell simultaneously against **one shared store database**.
 - **Offline resilience:** Selling and shared stock locking must continue uninterrupted when the internet drops.
 - **End-of-day clarity:** Owner sees sales per cashier, total store sales, and gross profit/loss computed from cost snapshots at sale time.
 - **Receipts:** Every completed sale prints a thermal receipt (`58mm`/`80mm` Arabic RTL, or A4 fallback) featuring the store logo.
@@ -28,96 +29,94 @@ Authorization is enforced **on the server** for every API endpoint using authent
 |---|---|---|---|---|
 | Open / close **own** shift | Yes | Yes | Yes | Scoped to `session.userId` + `session.storeId` |
 | View **other** cashiers' shifts | Yes | Yes | **No** | Cashier requests with foreign `cashier_id` / `shift_id` return `403`/`404` |
-| POS checkout (scan, cart, pay, print) | Yes | Yes | Yes | Requires active shift for user; requires `idempotency_key` |
+| POS checkout (unit + weighted items) | Yes | Yes | Yes | Active shift + `idempotency_key`; weighted items gated by `weighted_items` toggle |
 | Apply discount within store cap `[ASSUMPTION]` | Yes | Yes | Configurable | Server caps cashier discount at `store_settings.max_cashier_discount_bps` |
-| Override item price / void / refund | Yes | Yes | **Approval Req.** | Requires manager/owner override recorded in `audit_logs` (Phase 7) |
+| Override item price / void / refund | Yes | Yes | **Approval Req.** | Requires manager/owner override in `audit_logs`; gated by `returns` toggle (Phase 7) |
 | Reprint receipt (marked Duplicate) | Yes | Yes | Own shift `[ASSUMPTION]` | Cashier restricted to sales in own shift/store |
 | View selling price & stock availability | Yes | Yes | Yes | Cashier payload strips `cost_price_piastres` |
 | View **cost price & gross profit/loss** | Yes | Yes | **No** | Omitted from cashier DTOs; report endpoints return `403` |
-| Add/edit products, CSV import, stock-in | Yes | Yes | **No** | Server role check `owner \| manager` |
-| Stock adjustments & stocktake | Yes | Yes | **No** | Server role check + mandatory `stock_movements` + `audit_logs` |
+| Add/edit products, CSV import, stock-in, scale config | Yes | Yes | **No** | Server role check `owner \| manager` |
+| Stock adjustments & stocktake | Yes | Yes | **No** | Server role check + `stock_movements` + `audit_logs` |
 | EOD & per-cashier profit/loss report | Yes | Yes | **No** (own shift summary only, no profit) | Cashier endpoint scoped by `WHERE cashier_id = session.userId` |
 | Manage users, roles, store settings, logo | Yes | **No** `[ASSUMPTION]` | **No** | Server role check `owner` only |
+| Enable/disable **`store_features` toggles** | Yes | **No** | **No** | Server role check `owner` only + mandatory `audit_logs` row |
 | Soft-delete products / users / void sales | Yes | Products only `[ASSUMPTION]` | **No** | No hard deletes allowed anywhere |
 
 ---
 
-## 3. Core Screens (v1)
+## 3. Per-Store Feature Toggles (`store_features`)
 
-1. **Login Screen**
-   - Username + password login `[ASSUMPTION]`, rate-limited per IP/username, sets `httpOnly + Secure + SameSite=Lax` cookie.
-2. **Shift Open / Close Screen**
-   - Open shift with opening cash float (piastres).
-   - Close shift with cash count entry, expected cash calculation, and variance (`counted - expected`). Blind close `[ASSUMPTION]`.
-3. **Cashier POS Checkout Screen**
-   - Arabic RTL, keyboard-first (`F`-key shortcuts + USB HID scanner auto-focus).
-   - Scan barcode -> lookup product via `getCurrentPrice(productId, storeId)` -> add/increment cart line.
-   - Support item/cart discount (capped for cashiers), payment method (`cash`, `card` recorded manually `[ASSUMPTION]`, `mixed`), change calculation, and instant receipt print.
-   - Clear LAN/internet status indicator.
-4. **Products & Barcodes + CSV Import Screen (`owner` / `manager`)**
-   - Fast barcode scan add/edit, `name_ar`, `name_en`, `category`, `cost_price_piastres`, `selling_price_piastres`, `low_stock_threshold`, `is_published` + `slug` + `description` + `images` (public catalog ready).
-   - Multiple barcodes / pack quantity per product `[ASSUMPTION]`.
-   - CSV bulk import with row-level Zod validation report (reject bad rows clearly without corrupting valid ones).
-5. **Stock Receiving (Stock-In) & Adjustment Screen (`owner` / `manager`)**
-   - Scan product, enter received quantity & optional unit cost update, write `stock_movements` (`purchase` or `adjustment`) inside a DB transaction.
-6. **End-of-Day (EOD) & Per-Cashier Report (`owner` / `manager`)**
-   - Filter by date/shift/cashier.
-   - Displays per-cashier sales total, cash/card/credit breakdown, shift cash difference, total COGS (from `sale_items` cost snapshot), and gross profit/loss.
-7. **Store Settings Screen (`owner`)**
-   - Store name (AR/EN), phone, address, store logo upload, receipt header/footer, `allow_negative_stock` toggle (default `false`), `default_low_stock_threshold`, `max_cashier_discount_bps`, `prices_include_vat` flag.
-8. **Receipt Preview & Reprint Modal**
-   - Thermal `58mm`/`80mm` Arabic RTL layout with store logo, sequential gap-free invoice number, cashier name, itemized lines, totals, payment & change. Reprints clearly stamped **"نسخة مكررة / Duplicate"**.
+- **Always-ON Core Features (never toggles):** `sales`, `shifts`, `products`, `stock`, `reports`, `receipts`.
+- **Toggled Features (`store_features`):**
+  1. `weighted_items` (default **`false`**) — weighted products & scale barcodes (Phases 3–4)
+  2. `credit_sales` (default **`false`**) — `آجل` customer credit sales (Phase 8)
+  3. `returns` (default **`true`** when shipped) — returns/refunds/voids (Phase 7)
+  4. `suppliers_purchases` (default **`true`** when shipped) — suppliers & purchase receiving (Phase 8)
+  5. `stocktake` (default **`true`** when shipped) — stocktake workflows (Phase 8)
+  6. `price_checker` (default **`false`**) — LAN Price Checker kiosk (Phase 11)
+  7. `public_catalog` (default **`false`**) — Cloud catalog sync & Public API (Phase 12)
+  8. `eta_receipt` (default **`false`**) — Optional post-delivery ETA e-receipt module
+- **Rules:**
+  - The **server** enforces toggles on every gated route (`403 FEATURE_DISABLED` when off). Hiding UI alone is forbidden.
+  - All database tables/columns always exist; toggles only control behavior.
+  - Only `owner` can change toggles; every change writes to `audit_logs`.
+  - Phase 10 licensing may lock paid feature toggles server-side.
 
 ---
 
-## 4. Critical Business Rules
+## 4. Weighted Items & Scale Barcodes (IN v1 — Phases 3–4)
 
-1. **Integer Money Only:** All money values in DB, API, and calculations are integer piastres (`100 piastres = 1 EGP`), currency `EGP`. Never use floating-point arithmetic for prices, discounts, totals, or profit.
-2. **Immutable Sale Snapshots:** Every `sale_items` row snapshots `unit_price_piastres`, `unit_cost_piastres`, `vat_rate_bps`, and `vat_amount_piastres` at checkout time. Historical profit/loss never shifts when product prices are edited later.
-3. **Single Source of Selling Price:** `getCurrentPrice(productId, storeId)` is the sole function computing selling price across POS checkout, Price Checker, and Cloud Sync.
-4. **Atomic Stock Locking:** Stock changes happen only inside a single PostgreSQL transaction using deterministic row-level locking (`SELECT ... FOR UPDATE` ordered by `product_id`). Every stock change writes a `stock_movements` row. Negative stock is blocked (`409 INSUFFICIENT_STOCK`) unless `store_settings.allow_negative_stock = true`.
-5. **Idempotent Checkout:** Every create-sale request carries a client-generated UUIDv4 `idempotency_key` (`UNIQUE (store_id, idempotency_key)`). Double-clicks or retries return the original invoice without re-deducting stock.
-6. **Gap-Free Sequential Invoice Numbers:** Per-store sequential invoice numbers (`1, 2, 3, ...`) allocated inside the sale transaction via a locked `store_sequences` row (never PostgreSQL `SEQUENCE`, which skips numbers on rollback).
-7. **Soft Delete Only:** Products, barcodes, categories, users, and sales are never hard-deleted (`deleted_at` timestamp).
-8. **Multi-Store & Public Readiness:** Every table includes `store_id` and every query scopes by it. Public fields (`name_ar`, `name_en`, `description`, `images`, `category_id`, `slug`, `is_published`) exist on `products` from Phase 2, but only published products are ever exposed outside POS and availability is exposed only as `in_stock` / `low` / `out_of_stock`.
-
----
-
-## 5. Scope: IN v1 vs OUT of v1
-
-### IN v1 — Core Pilot (Phases 1–6)
-- Repo, Docker Compose (dev/CI), CI, `pnpm verify`, auth with `owner`/`manager`/`cashier` RBAC + rate limiting + IDOR protection.
-- Multi-store schema (`store_id` everywhere), migrations, seed, `getCurrentPrice()`.
-- Products, barcode scan add/edit, CSV import, stock-in with `stock_movements` + `audit_logs`.
-- Concurrent multi-cashier checkout with row locking, idempotency keys, gap-free invoices, price/cost snapshots.
-- Shifts + per-cashier EOD sales & profit/loss report.
-- Thermal `58mm`/`80mm` Arabic RTL receipt printing with store logo + A4 fallback + duplicate reprint marking.
-
-### IN v1.1 — Full Store Operations (Phases 7–9)
-- Returns/refunds, voids, manager approval workflow, price override audit.
-- Suppliers, purchase orders/receiving, credit sales (`آجل`) + customer ledger, low-stock alerts, stocktake.
-- Client-side offline fallback (when Main PC/LAN is unreachable) + outbox sync + automated backup/restore.
-
-### OUT of v1 (Built Later / Deferred)
-- **Phase 10:** Device licensing & activation admin dashboard.
-- **Phase 11:** In-store LAN Price Checker kiosk screen.
-- **Phase 12:** Store-to-cloud catalog sync + read-only Public API + public store website.
-- **Post-Delivery Optional Module (Paid Extra):** Egyptian Tax Authority (ETA) e-receipt integration (disabled by default per store; see [eta-receipt.md](file:///c:/Users/Portatil/Desktop/Desktop/DEV/codro-pos/docs/eta-receipt.md)).
-- **Deferred Beyond Current Plan:** Weight-embedded deli/produce scale barcodes (EAN-13 prefix `20–29`) `[ASSUMPTION]`, direct bank/Fawry card terminal hardware integration (v1 records card payments manually) `[ASSUMPTION]`, multi-branch HQ live consolidation, customer loyalty points, multi-currency.
+Gated by `store_features.weighted_items`:
+- **Product model:** `sold_by` (`'unit'` | `'weight'`), `unit_type` (`'piece'` | `'kg'` | `'g'`). `selling_price_piastres` and `cost_price_piastres` are always **per `unit_type`**.
+- **Quantities:** Stored as `NUMERIC(12,3)` (3 decimals, e.g., `0.335` kg) across stock levels, movements, and sale lines.
+- **Line total rounding:** Single shared pure function `calculateLineTotalPiastres(quantityMilli, unitPricePiastres)` rounds `(quantity × unit_price)` **half-up to whole piastres** using integer `bigint` math (never floats).
+- **Scale barcode configuration (`scale_barcode_configs`):** Configurable per store (never hard-coded to one scale brand): `prefix`, `product_code_length`, `value_type` (`'weight'` | `'price'`), `value_length`, `value_decimals`, and `has_check_digit`.
+- **Two supported POS entry modes:**
+  - **(a) Scan scale-printed label:** POS parses prefix + product code + weight/price automatically.
+  - **(b) Manual weight entry:** Cashier selects/scans weighted product and types the decimal weight.
 
 ---
 
-## 6. Assumptions Requiring Confirmation
+## 5. Core Screens (v1)
 
-All assumptions are marked `[ASSUMPTION]` above and detailed for decision in [open-questions.md](file:///c:/Users/Portatil/Desktop/Desktop/DEV/codro-pos/docs/open-questions.md):
+1. **Login Screen:** Username + password `[ASSUMPTION]`, rate-limited, `httpOnly + Secure + SameSite=Lax` cookie.
+2. **Shift Open / Close Screen:** Opening cash float, blind cash count `[ASSUMPTION]`, variance calculation.
+3. **Cashier POS Checkout Screen:** Arabic RTL, keyboard-first, USB HID scanner + Enter, unit & weighted items (scale label scan or manual weight), discounts (capped for cashiers), payment (`cash`, `card` recorded manually `[ASSUMPTION]`, `mixed`), change, instant print, online/offline indicator.
+4. **Products, Scale Configs & CSV Import (`owner` / `manager`):** Scanner barcode entry, `sold_by`/`unit_type`, cost & selling price, multiple barcodes/`pack_quantity` `[ASSUMPTION]`, scale barcode format settings, public catalog fields, CSV bulk import with row-level Zod error report.
+5. **Stock Receiving & Adjustments (`owner` / `manager`):** Atomic `stock_movements` + `audit_logs`.
+6. **EOD & Per-Cashier Report (`owner` / `manager`):** Per-cashier sales, cash/card/credit totals, shift variance, COGS & profit/loss from sale snapshots.
+7. **Store Settings & Feature Toggles (`owner`):** Store info AR/EN, logo, receipt footer, `allow_negative_stock` (default `false`), `default_low_stock_threshold`, `max_cashier_discount_bps`, `prices_include_vat`, and `store_features` toggles.
+8. **Receipt Preview & Reprint Modal:** `58mm`/`80mm` Arabic RTL thermal receipt with store logo, gap-free invoice number, duplicate stamp on reprints, A4 fallback.
 
+---
+
+## 6. Critical Business Rules
+
+1. **Integer Money & Fixed-Point Quantities:** Money in `BIGINT` piastres (EGP); quantities in `NUMERIC(12,3)` / integer milli-units. Zero floats.
+2. **Immutable Sale Snapshots:** `sale_items` snapshots `unit_price_piastres`, `unit_cost_piastres`, `vat_rate_bps`, `vat_amount_piastres` at checkout time.
+3. **Single Price & Rounding Functions:** `getCurrentPrice(productId, storeId)` and `calculateLineTotalPiastres(quantityMilli, unitPricePiastres)` are the sole price/rounding functions.
+4. **Exact Transaction Lock Order:** Inside `createSale()` transaction: (1) `pg_advisory_xact_lock` on `(store_id, idempotency_key)`, (2) idempotency lookup, (3) `SELECT ... FOR UPDATE` on `stock_levels` ordered by `product_id ASC`, (4) `SELECT ... FOR UPDATE` on `store_sequences`, (5) write sale + `stock_movements`.
+5. **No Negative Stock by Default:** Blocked (`409 INSUFFICIENT_STOCK`) unless `store_settings.allow_negative_stock = true`.
+6. **Soft Delete Only & Multi-Store Isolation:** `deleted_at` only; `store_id` on every table and every query.
+
+---
+
+## 7. Scope: IN v1 vs OUT of v1
+
+- **IN v1 (Phases 1–7 up to First Pilot, plus Phases 8–9):** Auth/RBAC, multi-store schema + `store_features`, products (unit + weighted + scale configs + CSV) + stock-in, concurrent unit & weighted checkout, shifts + EOD profit/loss, Tauri v2 thermal Arabic receipts with store logo, returns/refunds/voids (`returns` toggle), suppliers/purchases/credit sales (`credit_sales` toggle)/stocktake, offline outbox + backup/restore.
+- **OUT of v1 (Built Later):** Phase 10 licensing + Windows installer/Caddy HTTPS, Phase 11 Price Checker (`price_checker`), Phase 12 Cloud Sync + Public API (`public_catalog`), Post-delivery optional ETA e-receipt module (`eta_receipt`), direct bank/Fawry terminal hardware integration `[ASSUMPTION]`, multi-branch HQ consolidation, loyalty points.
+
+---
+
+## 8. Assumptions Requiring Confirmation
+
+All `[ASSUMPTION]` items are detailed for user decision in [open-questions.md](file:///c:/Users/Portatil/Desktop/Desktop/DEV/codro-pos/docs/open-questions.md):
 1. `[ASSUMPTION]` Arabic RTL primary UI with optional English labels.
-2. `[ASSUMPTION]` Standard USB HID barcode scanners (act as keyboard + `Enter`).
-3. `[ASSUMPTION]` Multiple barcodes & pack quantities per product (e.g., unit vs 6-pack carton) supported via `product_barcodes`.
-4. `[ASSUMPTION]` Card payments (`Visa`/`Meeza`) are recorded manually on POS in v1 without direct serial/USB bank-terminal integration.
-5. `[ASSUMPTION]` Weighted deli/produce scale barcodes (EAN-13 `20–29`) are out of v1.
-6. `[ASSUMPTION]` Blind shift closing (cashier submits counted cash before seeing expected cash).
-7. `[ASSUMPTION]` Cashiers may reprint receipts only from their own active/recent shift; manager approval needed otherwise.
-8. `[ASSUMPTION]` `manager` can manage products/stock/reports and approve overrides, while only `owner` manages users, roles, and store settings.
-9. `[ASSUMPTION]` Cashier discount cap is configurable (`max_cashier_discount_bps`, default `0` = manager required).
-10. `[ASSUMPTION]` Default `vat_rate_bps = 0` and `prices_include_vat = false` in v1 (tax hooks inert unless configured).
+2. `[ASSUMPTION]` Standard USB HID barcode scanners (`keyboard + Enter`).
+3. `[ASSUMPTION]` Multiple barcodes & `pack_quantity` per product supported via `product_barcodes`.
+4. `[ASSUMPTION]` Card payments (`Visa`/`Meeza`) recorded manually in v1 (no bank-terminal serial integration).
+5. `[ASSUMPTION]` Blind shift closing (cashier enters counted cash before seeing expected cash).
+6. `[ASSUMPTION]` Cashiers may reprint receipts only from their own active/recent shift.
+7. `[ASSUMPTION]` `manager` manages products/stock/reports/overrides; only `owner` manages users, settings, and `store_features`.
+8. `[ASSUMPTION]` `max_cashier_discount_bps` defaults to `0` (manager approval required for discounts).
+9. `[ASSUMPTION]` `vat_rate_bps = 0` and `prices_include_vat = false` by default in v1.
