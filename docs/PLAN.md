@@ -49,7 +49,8 @@ Manual test: user reads everything and answers every open question.
 | 9 | Offline mode + sync + backup/restore | outbox pattern, idempotent sync, conflict rules | Cut the network mid-shift; sales continue; reconnect with no duplicates; restore a backup |
 | 11 | Price Checker screen in the store (LAN-only page, scan barcode -> name + current price + offer). Read-only, kiosk mode, approved device only | getCurrentPrice reuse, LAN-only, no cost/quantity exposure, rate limiting | Scan 10 products; price equals the cashier screen; change a price and see it update; cost price never appears in the response |
 | 12 | Catalog sync to cloud + public read-only API + store website/widget (products, price, in stock / out of stock) | outbox pattern, per-store API key, read-only role, no cost/profit in responses, cache with "last updated" | Sell the last unit: website shows out of stock; unpublish a product: disappears; call the API with another store's key and get nothing; check the API response for any cost field |
-| 10 | Licensing (activation code per device) + admin dashboard + Egyptian e-receipt integration (per docs/eta-receipt.md) | signed license, device binding, retry queue | Activate on a clean PC; expired license behaves as designed; receipt reaches ETA sandbox |
+| 10 | Licensing (activation code per device) + admin dashboard | signed license, device binding, offline grace period | Activate on a clean PC; expired license behaves as designed |
+| Opt | Post-delivery (Optional): ETA e-receipt module (per docs/eta-receipt.md), disabled by default per store | per-store flag, async submission, QR & chaining | Enable per store; test receipt reaches ETA sandbox |
 
 Rules for the plan itself:
 - Do not start phase N+1 before phase N is merged and manually tested.
