@@ -48,6 +48,13 @@ Always install the LATEST stable version of each package yourself; never assume 
 - Cost prices and profit are visible to owner/manager only.
 - No secrets in code. Use .env (git-ignored) and keep .env.example updated.
 
+## Per-store feature toggles
+- Core features (sales, shifts, products, stock, reports, receipts) are always enabled and are not toggles.
+- Optional features live in `store_features` (`weighted_items`, `credit_sales`, `returns`, `suppliers_purchases`, `stocktake`, `price_checker`, `public_catalog`, `eta_receipt`).
+- The SERVER enforces toggles: any route of a disabled feature returns `403 FEATURE_DISABLED`. Hiding UI is never enough.
+- The data model for every feature always exists; toggles only enable behavior.
+- Only the `owner` can change toggles; each change is written to `audit_logs`.
+
 ## Code rules
 - Small files, small functions. No dead code, no TODO left without an entry in HANDOFF.md.
 - Every feature ships with tests, including at least one concurrency test for anything touching stock or invoices.
