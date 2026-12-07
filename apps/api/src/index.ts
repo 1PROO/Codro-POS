@@ -1,18 +1,19 @@
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { createDb } from '@codro/db';
+import { createDb, loadRootEnv } from '@codro/db';
 import { serve } from '@hono/node-server';
-import dotenv from 'dotenv';
 import { createApp } from './app.ts';
 import { parseEnv } from './config/env.ts';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-dotenv.config({ path: path.resolve(__dirname, '../../../.env') });
+const { envPath, exists } = loadRootEnv();
 
 let env;
 try {
   env = parseEnv(process.env);
 } catch (err) {
+  if (!exists && !process.env['DATABASE_URL']) {
+    console.error(
+      `Root .env file not found at ${envPath}. Copy .env.example to ${envPath} or set required environment variables.`,
+    );
+  }
   console.error('Invalid environment configuration:', err);
   process.exit(1);
 }
