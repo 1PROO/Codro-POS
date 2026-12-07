@@ -1,4 +1,68 @@
+import { z } from 'zod';
+
 const STRICT_QUANTITY_RE = /^\d+(?:\.\d{1,3})?$/;
+const MAX_SAFE_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
+const MIN_SAFE_BIGINT = BigInt(Number.MIN_SAFE_INTEGER);
+
+/**
+ * Returns true if `value` is a valid strict non-negative quantity string
+ * accepted by `parseQuantityToMilli`.
+ */
+export function isValidQuantityString(value: string): boolean {
+  return typeof value === 'string' && STRICT_QUANTITY_RE.test(value);
+}
+
+/**
+ * Zod schema validating a strict non-negative decimal quantity string
+ * with at most 3 fractional digits (compatible with `parseQuantityToMilli`).
+ */
+export const quantityStringSchema = z
+  .string()
+  .regex(
+    STRICT_QUANTITY_RE,
+    'Expected a non-negative decimal string with at most 3 decimal places',
+  );
+
+/**
+ * Zod schema validating a strictly positive decimal quantity string (> 0)
+ * with at most 3 fractional digits.
+ */
+export const positiveQuantityStringSchema = quantityStringSchema.refine(
+  (value) => !isValidQuantityString(value) || parseQuantityToMilli(value) > 0n,
+  {
+    message: 'Quantity must be greater than zero',
+  },
+);
+
+/**
+ * Converts a `bigint` monetary/integer value into a JavaScript safe integer
+ * at the JSON boundary, throwing `RangeError` if outside safe integer bounds.
+ */
+export function bigintToSafeInt(value: bigint): number {
+  if (
+    typeof value !== 'bigint' ||
+    value > MAX_SAFE_BIGINT ||
+    value < MIN_SAFE_BIGINT
+  ) {
+    throw new RangeError(
+      `BigInt value ${String(value)} exceeds JavaScript safe integer bounds.`,
+    );
+  }
+  return Number(value);
+}
+
+/**
+ * Converts a JavaScript number into `bigint`, throwing `RangeError` if the
+ * input is not a safe integer (`!Number.isSafeInteger(value)`).
+ */
+export function safeIntToBigInt(value: number): bigint {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value)) {
+    throw new RangeError(
+      `Number value ${String(value)} is not a safe integer.`,
+    );
+  }
+  return BigInt(value);
+}
 
 /**
  * Parses a strict non-negative decimal string (max 3 fractional digits) into

@@ -4,11 +4,12 @@ import {
   gt,
   isNull,
   sessions,
+  storeFeatures,
   stores,
   users,
   type Database,
 } from '@codro/db';
-import type { UserRole } from '@codro/shared';
+import type { StoreFeatureKey, UserRole } from '@codro/shared';
 import type { Context, Hono, MiddlewareHandler } from 'hono';
 import { matchedRoutes } from 'hono/route';
 import type { AppConfigEnv } from '../config/env.ts';
@@ -221,15 +222,88 @@ export function createPolicyEnforcer(
   };
 }
 
+/**
+ * Enforces a per-store feature toggle on the server.
+ * Must run after `createPolicyEnforcer` so `c.get('auth')` is populated.
+ */
+export function requireFeature(
+  db: Database,
+  featureKey: StoreFeatureKey,
+): MiddlewareHandler<AppEnv> {
+  return async (c, next) => {
+    const auth = c.get('auth');
+    if (!auth) {
+      return jsonError(c, 401, 'UNAUTHORIZED', 'Authentication required');
+    }
+
+    const rows = await db
+      .select({ enabled: storeFeatures.enabled })
+      .from(storeFeatures)
+      .where(
+        and(
+          eq(storeFeatures.storeId, auth.storeId),
+          eq(storeFeatures.featureKey, featureKey),
+        ),
+      )
+      .limit(1);
+
+    if (!rows[0]?.enabled) {
+      return jsonError(
+        c,
+        403,
+        'FEATURE_DISABLED',
+        `Feature "${featureKey}" is disabled for this store`,
+      );
+    }
+
+    await next();
+  };
+}
+
 export function registerPolicyRoute(
   app: Hono<AppEnv>,
   deps: PolicyDeps,
-  method: 'GET' | 'POST' | 'PATCH',
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
   path: string,
   policy: RoutePolicy,
   handler: (c: Context<AppEnv>) => Response | Promise<Response>,
+): void;
+export function registerPolicyRoute(
+  app: Hono<AppEnv>,
+  deps: PolicyDeps,
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+  path: string,
+  policy: RoutePolicy,
+  middleware: MiddlewareHandler<AppEnv>,
+  handler: (c: Context<AppEnv>) => Response | Promise<Response>,
+): void;
+export function registerPolicyRoute(
+  app: Hono<AppEnv>,
+  deps: PolicyDeps,
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+  path: string,
+  policy: RoutePolicy,
+  first:
+    | MiddlewareHandler<AppEnv>
+    | ((c: Context<AppEnv>) => Response | Promise<Response>),
+  second?: (c: Context<AppEnv>) => Response | Promise<Response>,
 ): void {
   const key = `${method} ${path}`;
   deps.registeredPolicies.set(key, policy);
-  app.on(method, path, createPolicyEnforcer(deps, policy), handler);
+  if (second) {
+    app.on(
+      method,
+      path,
+      createPolicyEnforcer(deps, policy),
+      first as MiddlewareHandler<AppEnv>,
+      second,
+    );
+  } else {
+    app.on(
+      method,
+      path,
+      createPolicyEnforcer(deps, policy),
+      first as (c: Context<AppEnv>) => Response | Promise<Response>,
+    );
+  }
 }

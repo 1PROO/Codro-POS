@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  bigintToSafeInt,
   calculateLineTotalPiastres,
   formatMilli,
   parseQuantityToMilli,
+  positiveQuantityStringSchema,
+  quantityStringSchema,
+  safeIntToBigInt,
 } from './money-quantity.ts';
 
 describe('parseQuantityToMilli', () => {
@@ -100,5 +104,75 @@ describe('calculateLineTotalPiastres', () => {
   it('rejects negative quantityMilli or unitPricePiastres', () => {
     expect(() => calculateLineTotalPiastres(-1n, 100n)).toThrow(RangeError);
     expect(() => calculateLineTotalPiastres(1000n, -1n)).toThrow(RangeError);
+  });
+});
+
+describe('bigintToSafeInt', () => {
+  it('converts safe bigint values including zero and exact safe integer bounds', () => {
+    expect(bigintToSafeInt(0n)).toBe(0);
+    expect(bigintToSafeInt(12500n)).toBe(12500);
+    expect(bigintToSafeInt(-12500n)).toBe(-12500);
+    expect(bigintToSafeInt(BigInt(Number.MAX_SAFE_INTEGER))).toBe(
+      Number.MAX_SAFE_INTEGER,
+    );
+    expect(bigintToSafeInt(BigInt(Number.MIN_SAFE_INTEGER))).toBe(
+      Number.MIN_SAFE_INTEGER,
+    );
+  });
+
+  it('throws RangeError when exceeding MAX_SAFE_INTEGER or MIN_SAFE_INTEGER', () => {
+    expect(() => bigintToSafeInt(BigInt(Number.MAX_SAFE_INTEGER) + 1n)).toThrow(
+      RangeError,
+    );
+    expect(() => bigintToSafeInt(BigInt(Number.MIN_SAFE_INTEGER) - 1n)).toThrow(
+      RangeError,
+    );
+    expect(() => bigintToSafeInt(999_999_999_999_999_999n)).toThrow(RangeError);
+  });
+});
+
+describe('safeIntToBigInt', () => {
+  it('converts safe integers including zero and exact safe bounds', () => {
+    expect(safeIntToBigInt(0)).toBe(0n);
+    expect(safeIntToBigInt(42)).toBe(42n);
+    expect(safeIntToBigInt(-42)).toBe(-42n);
+    expect(safeIntToBigInt(Number.MAX_SAFE_INTEGER)).toBe(
+      BigInt(Number.MAX_SAFE_INTEGER),
+    );
+    expect(safeIntToBigInt(Number.MIN_SAFE_INTEGER)).toBe(
+      BigInt(Number.MIN_SAFE_INTEGER),
+    );
+  });
+
+  it.each([
+    1.5,
+    0.1,
+    -0.01,
+    Number.MAX_SAFE_INTEGER + 1,
+    Number.MIN_SAFE_INTEGER - 1,
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+  ])('throws RangeError for non-safe-integer %j', (bad) => {
+    expect(() => safeIntToBigInt(bad)).toThrow(RangeError);
+  });
+});
+
+describe('quantityStringSchema and positiveQuantityStringSchema', () => {
+  it('accepts valid non-negative quantity strings up to 3 decimals', () => {
+    expect(quantityStringSchema.safeParse('0').success).toBe(true);
+    expect(quantityStringSchema.safeParse('0.000').success).toBe(true);
+    expect(quantityStringSchema.safeParse('12.345').success).toBe(true);
+    expect(positiveQuantityStringSchema.safeParse('0.001').success).toBe(true);
+    expect(positiveQuantityStringSchema.safeParse('1').success).toBe(true);
+  });
+
+  it('rejects invalid decimal strings, >3 decimals, and zero for positive schema', () => {
+    expect(quantityStringSchema.safeParse('-1').success).toBe(false);
+    expect(quantityStringSchema.safeParse('1.2345').success).toBe(false);
+    expect(quantityStringSchema.safeParse('1e2').success).toBe(false);
+    expect(quantityStringSchema.safeParse('').success).toBe(false);
+    expect(positiveQuantityStringSchema.safeParse('0').success).toBe(false);
+    expect(positiveQuantityStringSchema.safeParse('0.000').success).toBe(false);
   });
 });
