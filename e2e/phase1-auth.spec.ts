@@ -25,7 +25,7 @@ test('owner logs in and can access /users management view', async ({
 }) => {
   await loginViaUi(page, E2E_USERS.owner.username, E2E_USERS.owner.password);
 
-  await page.getByRole('button', { name: ar.nav.users }).click();
+  await page.getByTestId('nav-users').click();
   await expect(page).toHaveURL(/\/users$/);
   await expect(
     page.getByRole('heading', { name: ar.users.createTitle }),

@@ -447,10 +447,10 @@ describe('Codro POS Arabic RTL web app', () => {
           return Promise.resolve(jsonResponse({ presets: [] }));
         }
         if (
-          url === '/api/scale-configs' &&
+          url === '/api/scale-configs?includeInactive=true' &&
           (!init?.method || init.method === 'GET')
         ) {
-          return Promise.resolve(jsonResponse({ configs: [] }));
+          return Promise.resolve(jsonResponse({ scaleConfigs: [] }));
         }
         if (url === '/api/scale-configs/infer' && init?.method === 'POST') {
           return Promise.resolve(
@@ -484,7 +484,7 @@ describe('Codro POS Arabic RTL web app', () => {
           return Promise.resolve(
             jsonResponse(
               {
-                config: {
+                scaleConfig: {
                   id: 'sc1',
                   storeId: 's1',
                   name: 'Scale 20',
@@ -584,7 +584,7 @@ describe('Codro POS Arabic RTL web app', () => {
         if (url === '/api/stock/movements') {
           return Promise.resolve(jsonResponse({ movements: [] }));
         }
-        if (url.startsWith('/api/products/lookup')) {
+        if (url === '/api/products/lookup/6221000000999') {
           return Promise.resolve(
             jsonResponse({
               kind: 'product',
