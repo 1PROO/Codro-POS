@@ -1,16 +1,19 @@
-import path from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { stdin as input, stdout as output } from 'node:process';
-import { fileURLToPath } from 'node:url';
-import { createDb, eq, isNull, and, stores, users } from '@codro/db';
+import {
+  and,
+  createDb,
+  eq,
+  initializeStore,
+  isNull,
+  requireDatabaseUrl,
+  stores,
+  users,
+} from '@codro/db';
 import { passwordSchema, usernameSchema } from '@codro/shared';
-import dotenv from 'dotenv';
 import { z } from 'zod';
 import { writeAuditLog } from '../lib/audit.ts';
 import { hashPassword } from '../lib/password.ts';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-dotenv.config({ path: path.resolve(__dirname, '../../../.env') });
 
 const bootstrapSchema = z
   .object({
@@ -82,11 +85,7 @@ async function promptSecret(label: string): Promise<string> {
 }
 
 async function main(): Promise<void> {
-  const databaseUrl = process.env['DATABASE_URL'];
-  if (!databaseUrl) {
-    console.error('DATABASE_URL environment variable is required.');
-    process.exit(1);
-  }
+  const databaseUrl = requireDatabaseUrl();
 
   const storeNameAr =
     process.env['BOOTSTRAP_STORE_NAME_AR'] ??
@@ -145,6 +144,8 @@ async function main(): Promise<void> {
         })
         .returning();
       if (!store) throw new Error('Failed to create store');
+
+      await initializeStore(tx, store.id);
 
       const [owner] = await tx
         .insert(users)

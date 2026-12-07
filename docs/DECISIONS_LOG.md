@@ -1,0 +1,13 @@
+# Codro POS — Autonomous Decisions Log
+
+Decisions recorded by the overnight orchestrator under the user's pre-approved rules (`docs/open-questions.md` + `docs/PLAN.md` + `AGENTS.md`).
+
+| Timestamp | Phase | Decision | Reason |
+|---|---|---|---|
+| 2026-12-07T06:48:00+02:00 | Global | Open questions #1, #2, #6, #7, #8, #9, #10 confirmed as recommended in `docs/open-questions.md`. | Confirmed in overnight mission instructions. |
+| 2026-12-07T06:48:00+02:00 | Phase 3–4 | Weighted items IN v1 with both modes (configuration-driven `scale_barcode_configs` with common EAN-13 presets + "learn from a sample label" inference flow, AND manual weight entry). Parser marked NOT validated against a real physical scale. | Confirmed in overnight mission instructions (`docs/open-questions.md` #3/#4). |
+| 2026-12-07T06:48:00+02:00 | Phase 3–6 | Hardware is generic: USB keyboard-wedge scanner (digits + Enter + fast-typing/timeout handling) and Windows printer driver (`58mm`/`80mm` setting, Arabic + logo rendering). | Confirmed in overnight mission instructions. |
+| 2026-12-07T06:48:00+02:00 | Phase 3 | JSON money format at API boundary: integer `number` converted via ONE checked helper `bigintToSafeInt(value: bigint): number` throwing `RangeError` if `abs(value) > Number.MAX_SAFE_INTEGER`; quantities remain exact decimal strings (`"0.335"`) validated with `parseQuantityToMilli`. | Satisfies `docs/data-model.md` §4.1 API boundary rule with strict safe-integer checking and zero floats. |
+| 2026-12-07T06:48:00+02:00 | Phase 4 | Additive migration `0002` adds nullable `sales.idempotency_payload_hash TEXT NULL` (immutable after insert). Same `idempotency_key` with different payload hash returns `409 IDEMPOTENCY_CONFLICT` instead of returning the old invoice. | Required by overnight Phase 4 gate without breaking existing `sales` immutability triggers. |
+| 2026-12-07T06:48:00+02:00 | Phase 4 | Minimal `POST /api/shifts/open` and `GET /api/shifts/current` ship in Phase 4 to satisfy `sales.shift_id NOT NULL` FK; full blind close, cash variance, shift history, and EOD profit/loss reports ship in Phase 5. | Required so Phase 4 checkout works end-to-end against `sales.shift_id` without pulling Phase 5 reporting into Phase 4. |
+| 2026-12-07T06:48:00+02:00 | Phase 6 (Stretch) | Rust/Cargo is not installed on this host, so Phase 6 focuses on receipt layout, ESC/POS encoder tested against an in-memory mock printer, Windows print spooler transport, and 58mm/80mm/A4 printable HTML fallback; Tauri v2 native wrapper deferred until Rust toolchain is installed. | Matches local toolchain (`cargo` absent) and overnight stretch requirement ("printing through the Windows print spooler, with ESC/POS output tested against a mock printer"). |

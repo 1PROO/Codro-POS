@@ -1,16 +1,13 @@
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import dotenv from 'dotenv';
+import { requireDatabaseUrl } from './env-loader.ts';
 import { runMigrations } from './migrate.ts';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-dotenv.config({ path: path.resolve(__dirname, '../../../.env') });
-
-const databaseUrl = process.env['DATABASE_URL'];
-if (!databaseUrl) {
-  console.error('DATABASE_URL environment variable is required');
-  process.exit(1);
+async function main(): Promise<void> {
+  const databaseUrl = requireDatabaseUrl();
+  await runMigrations(databaseUrl);
+  console.log('Database migrations applied successfully.');
 }
 
-await runMigrations(databaseUrl);
-console.log('Database migrations applied successfully.');
+main().catch((err) => {
+  console.error(err instanceof Error ? err.message : err);
+  process.exit(1);
+});
