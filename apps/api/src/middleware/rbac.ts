@@ -147,6 +147,33 @@ export const CORE_ROUTE_POLICIES: Readonly<Record<string, RoutePolicy>> = {
   },
 };
 
+/**
+ * Phase 4 route policy specification for Wave 2 (`p4-sale-core`) to merge into
+ * `CORE_ROUTE_POLICIES` when the corresponding routes are registered in `app.ts`.
+ */
+export const PHASE4_ROUTE_POLICY_SPEC: Readonly<Record<string, RoutePolicy>> = {
+  'POST /api/shifts/open': {
+    access: 'authenticated',
+    roles: ['owner', 'manager', 'cashier'],
+  },
+  'GET /api/shifts/current': {
+    access: 'authenticated',
+    roles: ['owner', 'manager', 'cashier'],
+  },
+  'POST /api/sales': {
+    access: 'authenticated',
+    roles: ['owner', 'manager', 'cashier'],
+  },
+  'GET /api/sales': {
+    access: 'authenticated',
+    roles: ['owner', 'manager', 'cashier'],
+  },
+  'GET /api/sales/:id': {
+    access: 'authenticated',
+    roles: ['owner', 'manager', 'cashier'],
+  },
+};
+
 export const PROBE_ROUTE_POLICIES: Readonly<Record<string, RoutePolicy>> = {
   'GET /api/probes/manager-only': {
     access: 'authenticated',

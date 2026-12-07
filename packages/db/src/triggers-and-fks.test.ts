@@ -476,6 +476,51 @@ describe('cross-store composite FKs and append-only triggers', () => {
           .where(sql`${sales.id} = ${sale.id}`),
       '55000',
     );
+    await expectPgErrorCode(
+      () =>
+        conn.db
+          .update(sales)
+          .set({ idempotencyPayloadHash: 'tampered-hash' })
+          .where(sql`${sales.id} = ${sale.id}`),
+      '55000',
+    );
+
+    const [hashedSale] = await conn.db
+      .insert(sales)
+      .values({
+        storeId: store.id,
+        shiftId: shift.id,
+        cashierId: owner.id,
+        invoiceNumber: 2n,
+        idempotencyKey: 'hashed-sale-key',
+        idempotencyPayloadHash: 'sha256-initial-hash',
+        status: 'completed',
+        paymentMethod: 'cash',
+        subtotalPiastres: 1500n,
+        totalPiastres: 1500n,
+        paidPiastres: 1500n,
+        totalCostPiastres: 1000n,
+        grossProfitPiastres: 500n,
+      })
+      .returning();
+    expect(hashedSale?.idempotencyPayloadHash).toBe('sha256-initial-hash');
+
+    await expectPgErrorCode(
+      () =>
+        conn.db
+          .update(sales)
+          .set({ idempotencyPayloadHash: 'sha256-different-hash' })
+          .where(sql`${sales.id} = ${hashedSale!.id}`),
+      '55000',
+    );
+    await expectPgErrorCode(
+      () =>
+        conn.db
+          .update(sales)
+          .set({ idempotencyPayloadHash: null })
+          .where(sql`${sales.id} = ${hashedSale!.id}`),
+      '55000',
+    );
 
     const [voided] = await conn.db
       .update(sales)
