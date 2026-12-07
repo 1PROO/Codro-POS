@@ -8,6 +8,7 @@
     "format": "prettier --write .",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r --workspace-concurrency=1 test",
+    "test:sim:large": "pnpm --filter @codro/api test:sim:large",
     "test:e2e": "playwright test",
     "verify": "pnpm lint && pnpm typecheck && pnpm test && pnpm test:e2e",
     "db:generate": "pnpm --filter @codro/db db:generate",
