@@ -4,6 +4,7 @@ import {
   and,
   createDb,
   eq,
+  initializeStore,
   isNull,
   requireDatabaseUrl,
   stores,
@@ -143,6 +144,8 @@ async function main(): Promise<void> {
         })
         .returning();
       if (!store) throw new Error('Failed to create store');
+
+      await initializeStore(tx, store.id);
 
       const [owner] = await tx
         .insert(users)

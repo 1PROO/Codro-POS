@@ -3,6 +3,10 @@ import { Pool } from 'pg';
 import * as schema from './schema.ts';
 
 export type Database = NodePgDatabase<typeof schema>;
+export type DbTransaction = Parameters<
+  Parameters<Database['transaction']>[0]
+>[0];
+export type DbOrTx = Database | DbTransaction;
 
 export interface DbConnection {
   db: Database;
