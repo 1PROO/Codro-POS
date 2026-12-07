@@ -1,0 +1,26 @@
+{
+  "name": "@codro/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "start": "tsx src/index.ts",
+    "bootstrap:owner": "tsx src/scripts/bootstrap-owner.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@codro/db": "workspace:*",
+    "@codro/shared": "workspace:*",
+    "@hono/node-server": "^2.1.11",
+    "@node-rs/argon2": "^2.2.2",
+    "dotenv": "^18.0.10",
+    "hono": "^4.13.23",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^25.0.0",
+    "tsx": "^4.23.15"
+  }
+}
