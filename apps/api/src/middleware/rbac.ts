@@ -35,6 +35,116 @@ export const CORE_ROUTE_POLICIES: Readonly<Record<string, RoutePolicy>> = {
   'GET /api/users': { access: 'authenticated', roles: ['owner'] },
   'POST /api/users': { access: 'authenticated', roles: ['owner'] },
   'PATCH /api/users/:id': { access: 'authenticated', roles: ['owner'] },
+
+  // Phase 3: Store Features & Settings
+  'GET /api/store/features': {
+    access: 'authenticated',
+    roles: ['owner', 'manager', 'cashier'],
+  },
+  'PATCH /api/store/features/:key': {
+    access: 'authenticated',
+    roles: ['owner'],
+  },
+  'GET /api/store/settings': {
+    access: 'authenticated',
+    roles: ['owner', 'manager', 'cashier'],
+  },
+  'PATCH /api/store/settings': {
+    access: 'authenticated',
+    roles: ['owner'],
+  },
+
+  // Phase 3: Categories
+  'GET /api/categories': {
+    access: 'authenticated',
+    roles: ['owner', 'manager', 'cashier'],
+  },
+  'POST /api/categories': {
+    access: 'authenticated',
+    roles: ['owner', 'manager'],
+  },
+  'PATCH /api/categories/:id': {
+    access: 'authenticated',
+    roles: ['owner', 'manager'],
+  },
+  'DELETE /api/categories/:id': {
+    access: 'authenticated',
+    roles: ['owner', 'manager'],
+  },
+
+  // Phase 3: Products, Barcodes & CSV Import
+  'GET /api/products': {
+    access: 'authenticated',
+    roles: ['owner', 'manager', 'cashier'],
+  },
+  'GET /api/products/lookup/:barcode': {
+    access: 'authenticated',
+    roles: ['owner', 'manager', 'cashier'],
+  },
+  'POST /api/products/import-csv': {
+    access: 'authenticated',
+    roles: ['owner', 'manager'],
+  },
+  'GET /api/products/:id': {
+    access: 'authenticated',
+    roles: ['owner', 'manager', 'cashier'],
+  },
+  'POST /api/products': {
+    access: 'authenticated',
+    roles: ['owner', 'manager'],
+  },
+  'PATCH /api/products/:id': {
+    access: 'authenticated',
+    roles: ['owner', 'manager'],
+  },
+  'DELETE /api/products/:id': {
+    access: 'authenticated',
+    roles: ['owner', 'manager'],
+  },
+  'POST /api/products/:id/barcodes': {
+    access: 'authenticated',
+    roles: ['owner', 'manager'],
+  },
+  'DELETE /api/products/:id/barcodes/:barcodeId': {
+    access: 'authenticated',
+    roles: ['owner', 'manager'],
+  },
+
+  // Phase 3: Scale Configs
+  'GET /api/scale-configs/presets': {
+    access: 'authenticated',
+    roles: ['owner', 'manager', 'cashier'],
+  },
+  'GET /api/scale-configs': {
+    access: 'authenticated',
+    roles: ['owner', 'manager', 'cashier'],
+  },
+  'POST /api/scale-configs/infer': {
+    access: 'authenticated',
+    roles: ['owner', 'manager'],
+  },
+  'POST /api/scale-configs': {
+    access: 'authenticated',
+    roles: ['owner', 'manager'],
+  },
+  'PATCH /api/scale-configs/:id': {
+    access: 'authenticated',
+    roles: ['owner', 'manager'],
+  },
+  'DELETE /api/scale-configs/:id': {
+    access: 'authenticated',
+    roles: ['owner', 'manager'],
+  },
+
+  // Phase 3: Stock Receiving & Movements
+  'POST /api/stock/receive': {
+    access: 'authenticated',
+    roles: ['owner', 'manager'],
+  },
+  'GET /api/stock/movements': {
+    access: 'authenticated',
+    roles: ['owner', 'manager'],
+  },
 };
 
 export const PROBE_ROUTE_POLICIES: Readonly<Record<string, RoutePolicy>> = {
