@@ -9,6 +9,7 @@ import {
   isValidQuantityString,
   parseQuantityToMilli,
   type MeResponse,
+  type ProductManagerDto,
   type StockMovementDto,
 } from '@codro/shared';
 import { ar, formatPiastresToEgp, parseEgpToPiastres } from '../i18n/ar.ts';
@@ -36,6 +37,10 @@ interface StockReceivePageProps {
   onUnauthorized: () => void;
 }
 
+function hasCostPrice(product: ProductDto): product is ProductManagerDto {
+  return 'costPricePiastres' in product;
+}
+
 export function StockReceivePage({
   session,
   onNavigate,
@@ -52,6 +57,9 @@ export function StockReceivePage({
   const [movements, setMovements] = useState<StockMovementDto[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [lastUpdatedCostPiastres, setLastUpdatedCostPiastres] = useState<
+    number | null
+  >(null);
 
   const [scanInput, setScanInput] = useState('');
   const [selectedProductId, setSelectedProductId] = useState('');
@@ -115,6 +123,7 @@ export function StockReceivePage({
     async (barcode: string) => {
       setError(null);
       setSuccessMsg(null);
+      setLastUpdatedCostPiastres(null);
       try {
         const res = await lookupBarcode(barcode);
         setSelectedProductId(res.product.id);
@@ -167,6 +176,7 @@ export function StockReceivePage({
     e.preventDefault();
     setError(null);
     setSuccessMsg(null);
+    setLastUpdatedCostPiastres(null);
 
     if (!selectedProductId) {
       setError(ar.errors.PRODUCT_NOT_FOUND);
@@ -204,10 +214,17 @@ export function StockReceivePage({
 
       setProducts((prev) =>
         prev.map((p) =>
-          p.id === res.productId ? { ...p, stockQuantity: res.quantity } : p,
+          p.id === res.productId
+            ? {
+                ...p,
+                stockQuantity: res.quantity,
+                costPricePiastres: res.newCostPricePiastres,
+              }
+            : p,
         ),
       );
       setMovements((prev) => [res.movement, ...prev]);
+      setLastUpdatedCostPiastres(res.newCostPricePiastres);
       setSuccessMsg(ar.stock.receiveSuccess);
       setQuantity('1');
       setUnitCostEgp('');
@@ -343,7 +360,19 @@ export function StockReceivePage({
                 <strong>{ar.stock.matchedBanner}</strong>{' '}
                 {selectedProduct.nameAr} ({selectedProduct.sku}) —{' '}
                 {ar.stock.currentStockLabel}{' '}
-                <span dir="ltr">{selectedProduct.stockQuantity}</span>
+                <span dir="ltr" data-testid="stock-selected-product-quantity">
+                  {selectedProduct.stockQuantity}
+                </span>
+                {hasCostPrice(selectedProduct) && (
+                  <>
+                    {' — '}
+                    {ar.stock.currentCostLabel}{' '}
+                    <span dir="ltr" data-testid="stock-selected-product-cost">
+                      {formatPiastresToEgp(selectedProduct.costPricePiastres)}
+                    </span>{' '}
+                    {ar.currency}
+                  </>
+                )}
               </div>
             )}
 
@@ -437,8 +466,22 @@ export function StockReceivePage({
               </div>
             )}
             {successMsg && (
-              <div role="status" className="alert-success">
-                {successMsg}
+              <div
+                role="status"
+                className="alert-success"
+                data-testid="stock-receive-success"
+              >
+                <span>{successMsg}</span>
+                {lastUpdatedCostPiastres !== null && (
+                  <>
+                    {' — '}
+                    <span>{ar.stock.updatedCostLabel}</span>{' '}
+                    <span dir="ltr" data-testid="stock-updated-cost">
+                      {formatPiastresToEgp(lastUpdatedCostPiastres)}
+                    </span>{' '}
+                    <span>{ar.currency}</span>
+                  </>
+                )}
               </div>
             )}
           </section>

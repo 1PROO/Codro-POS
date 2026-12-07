@@ -652,6 +652,8 @@ export const receiveStockResponseSchema = z
   .object({
     productId: z.uuid(),
     quantity: dbQuantityStringSchema,
+    previousCostPricePiastres: nonNegativePiastresSchema,
+    newCostPricePiastres: nonNegativePiastresSchema,
     movement: stockMovementDtoSchema,
   })
   .strict();

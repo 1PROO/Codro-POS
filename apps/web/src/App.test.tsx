@@ -606,6 +606,8 @@ describe('Codro POS Arabic RTL web app', () => {
             jsonResponse({
               productId: 'p1',
               quantity: '15.000',
+              previousCostPricePiastres: 4000,
+              newCostPricePiastres: 4033,
               movement: {
                 id: 'm1',
                 storeId: 's1',
@@ -642,6 +644,9 @@ describe('Codro POS Arabic RTL web app', () => {
     await waitFor(() => {
       expect(screen.getByTestId('stock-selected-product-banner')).toBeTruthy();
     });
+    expect(screen.getByTestId('stock-selected-product-cost').textContent).toBe(
+      '40.00',
+    );
 
     fireEvent.change(screen.getByTestId('stock-quantity-input'), {
       target: { value: '5' },
@@ -655,5 +660,13 @@ describe('Codro POS Arabic RTL web app', () => {
       expect(screen.getByText(ar.stock.receiveSuccess)).toBeTruthy();
       expect(screen.getByTestId('stock-movements-table')).toBeTruthy();
     });
+    expect(screen.getByText(ar.stock.updatedCostLabel)).toBeTruthy();
+    expect(screen.getByTestId('stock-updated-cost').textContent).toBe('40.33');
+    expect(screen.getByTestId('stock-selected-product-cost').textContent).toBe(
+      '40.33',
+    );
+    expect(
+      screen.getByTestId('stock-selected-product-quantity').textContent,
+    ).toBe('15.000');
   });
 });

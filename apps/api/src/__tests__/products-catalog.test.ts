@@ -51,6 +51,13 @@ describe('categories, products, barcodes, lookup & cost hiding API', () => {
 
     await seedUser(conn.db, {
       storeId: storeA.id,
+      username: 'owner_a',
+      fullName: 'Owner A',
+      role: 'owner',
+      password: 'Password123!',
+    });
+    await seedUser(conn.db, {
+      storeId: storeA.id,
       username: 'manager_a',
       fullName: 'Manager A',
       role: 'manager',
@@ -72,6 +79,7 @@ describe('categories, products, barcodes, lookup & cost hiding API', () => {
     });
 
     const { app } = createTestApp(conn.db);
+    const ownerACookie = (await loginAs(app, 'owner_a', 'Password123!')).cookie;
     const managerCookie = (await loginAs(app, 'manager_a', 'Password123!'))
       .cookie;
     const cashierCookie = (await loginAs(app, 'cashier_a', 'Password123!'))
@@ -393,6 +401,80 @@ describe('categories, products, barcodes, lookup & cost hiding API', () => {
       previousCostPricePiastres: 3500,
       newCostPricePiastres: 3600,
     });
+
+    // Owner manual cost-only edit -> writes audit log with previous/new cost
+    const ownerCostPatchRes = await app.request(
+      `/api/products/${prodId}`,
+      {
+        method: 'PATCH',
+        headers: {
+          Cookie: ownerACookie,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          costPricePiastres: 3800,
+        }),
+      },
+      makeBindings(),
+    );
+    expect(ownerCostPatchRes.status).toBe(200);
+    const ownerPatchBody = (await ownerCostPatchRes.json()) as {
+      product: ProductManagerDto;
+    };
+    expect(ownerPatchBody.product.costPricePiastres).toBe(3800);
+
+    const ownerCostLogs = await conn.db
+      .select()
+      .from(auditLogs)
+      .where(
+        and(
+          eq(auditLogs.storeId, storeA.id),
+          eq(auditLogs.entityId, prodId),
+          eq(auditLogs.action, 'product.updated'),
+        ),
+      )
+      .orderBy(desc(auditLogs.createdAt));
+    expect(ownerCostLogs).toHaveLength(2);
+    expect(ownerCostLogs[0]?.metadata).toMatchObject({
+      changedFields: ['costPricePiastres'],
+      previousCostPricePiastres: 3600,
+      newCostPricePiastres: 3800,
+    });
+
+    // Cashier cannot edit costPricePiastres (403 FORBIDDEN) and cannot read it via GET
+    const cashierPatchRes = await app.request(
+      `/api/products/${prodId}`,
+      {
+        method: 'PATCH',
+        headers: {
+          Cookie: cashierCookie,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          costPricePiastres: 100,
+        }),
+      },
+      makeBindings(),
+    );
+    expect(cashierPatchRes.status).toBe(403);
+    expect(
+      ((await cashierPatchRes.json()) as { error: { code: string } }).error
+        .code,
+    ).toBe('FORBIDDEN');
+
+    const cashierGetAfterPatch = await app.request(
+      `/api/products/${prodId}`,
+      { headers: { Cookie: cashierCookie } },
+      makeBindings(),
+    );
+    expect(cashierGetAfterPatch.status).toBe(200);
+    const cashierAfterBody = (await cashierGetAfterPatch.json()) as {
+      product: ProductCashierDto;
+    };
+    expect('costPricePiastres' in cashierAfterBody.product).toBe(false);
+    expect(
+      productCashierDtoSchema.safeParse(cashierAfterBody.product).success,
+    ).toBe(true);
 
     // 8. Cross-store isolation: Store B gets 404 on Store A product/lookup/barcodes
     expect(

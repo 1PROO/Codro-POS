@@ -496,26 +496,54 @@ describe('catalog DTO schemas', () => {
       }).success,
     ).toBe(true);
 
+    const validReceiveResponse = {
+      productId: UUID_1,
+      quantity: '25.500',
+      previousCostPricePiastres: 22000,
+      newCostPricePiastres: 22784,
+      movement: {
+        id: UUID_3,
+        storeId: UUID_2,
+        productId: UUID_1,
+        movementType: 'purchase',
+        quantityDelta: '10.000',
+        quantityBefore: '15.500',
+        quantityAfter: '25.500',
+        unitCostPiastres: 24000,
+        referenceType: 'manual_receive',
+        referenceId: UUID_1,
+        reason: 'Morning delivery',
+        createdBy: UUID_2,
+        createdAt: ISO_NOW,
+      },
+    };
+    expect(
+      receiveStockResponseSchema.safeParse(validReceiveResponse).success,
+    ).toBe(true);
+
+    const { previousCostPricePiastres: _prev, ...missingPrev } =
+      validReceiveResponse;
+    expect(receiveStockResponseSchema.safeParse(missingPrev).success).toBe(
+      false,
+    );
+
+    const { newCostPricePiastres: _next, ...missingNew } = validReceiveResponse;
+    expect(receiveStockResponseSchema.safeParse(missingNew).success).toBe(
+      false,
+    );
+
     expect(
       receiveStockResponseSchema.safeParse({
-        productId: UUID_1,
-        quantity: '25.500',
-        movement: {
-          id: UUID_3,
-          storeId: UUID_2,
-          productId: UUID_1,
-          movementType: 'purchase',
-          quantityDelta: '10.000',
-          quantityBefore: '15.500',
-          quantityAfter: '25.500',
-          unitCostPiastres: 24000,
-          referenceType: 'manual_receive',
-          referenceId: UUID_1,
-          reason: 'Morning delivery',
-          createdBy: UUID_2,
-          createdAt: ISO_NOW,
-        },
+        ...validReceiveResponse,
+        newCostPricePiastres: -1,
       }).success,
-    ).toBe(true);
+    ).toBe(false);
+
+    expect(
+      receiveStockResponseSchema.safeParse({
+        ...validReceiveResponse,
+        extra: 1,
+      }).success,
+    ).toBe(false);
   });
 });
