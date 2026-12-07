@@ -8,14 +8,21 @@ import {
   type DbConnection,
 } from '../../packages/db/src/client.ts';
 import {
+  productBarcodes,
+  products,
   saleItems,
   salePayments,
   sales,
+  scaleBarcodeConfigs,
   shifts,
+  stockLevels,
+  stockMovements,
   stores,
   users,
+  type ProductRow,
   type SaleItemRow,
   type SaleRow,
+  type ScaleBarcodeConfigRow,
   type ShiftRow,
   type StoreRow,
   type UserRow,
@@ -25,6 +32,11 @@ import {
   calculateLineTotalPiastres,
   formatMilli,
   parseQuantityToMilli,
+  type ProductSoldBy,
+  type ProductUnitType,
+  type ScaleValueType,
+  type StockMovementType,
+  type StoreFeatureKey,
   type UserRole,
 } from '../../packages/shared/src/index.ts';
 
@@ -703,5 +715,297 @@ export async function listSaleItemsForSale(
     lineTotalPiastres: BigInt(row.line_total_piastres),
     lineCostPiastres: BigInt(row.line_cost_piastres),
     lineProfitPiastres: BigInt(row.line_profit_piastres),
+  }));
+}
+
+export async function enableStoreFeature(
+  storeId: string,
+  featureKey: StoreFeatureKey,
+  enabledBy: string,
+): Promise<void> {
+  const { pool } = getConnection();
+  const now = new Date();
+  await pool.query(
+    `UPDATE store_features
+     SET enabled = true,
+         enabled_at = $1,
+         enabled_by = $2,
+         updated_at = $1
+     WHERE store_id = $3 AND feature_key = $4`,
+    [now, enabledBy, storeId, featureKey],
+  );
+}
+
+export interface SeedE2eProductParams {
+  storeId: string;
+  createdBy: string;
+  sku: string;
+  nameAr: string;
+  nameEn?: string;
+  slug: string;
+  soldBy?: ProductSoldBy;
+  unitType?: ProductUnitType;
+  costPricePiastres: bigint;
+  sellingPricePiastres: bigint;
+  initialStock: string;
+  primaryBarcode?: string;
+  packQuantity?: string;
+}
+
+export async function seedProductForE2e(
+  params: SeedE2eProductParams,
+): Promise<ProductRow> {
+  const db = getTestDb();
+  const initialMilli = parseQuantityToMilli(params.initialStock);
+  const initialStr = formatMilli(initialMilli);
+  const packStr = formatMilli(
+    parseQuantityToMilli(params.packQuantity ?? '1.000'),
+  );
+
+  return db.transaction(async (tx) => {
+    const [product] = await tx
+      .insert(products)
+      .values({
+        storeId: params.storeId,
+        sku: params.sku,
+        nameAr: params.nameAr,
+        nameEn: params.nameEn ?? null,
+        slug: params.slug,
+        soldBy: params.soldBy ?? 'unit',
+        unitType: params.unitType ?? 'piece',
+        costPricePiastres: params.costPricePiastres,
+        sellingPricePiastres: params.sellingPricePiastres,
+        trackInventory: true,
+      })
+      .returning();
+
+    if (!product) {
+      throw new Error(`Failed to seed product "${params.sku}"`);
+    }
+
+    if (params.primaryBarcode !== undefined) {
+      await tx.insert(productBarcodes).values({
+        storeId: params.storeId,
+        productId: product.id,
+        barcode: params.primaryBarcode,
+        packQuantity: packStr,
+        isPrimary: true,
+      });
+    }
+
+    await tx.insert(stockLevels).values({
+      storeId: params.storeId,
+      productId: product.id,
+      quantity: initialStr,
+    });
+
+    if (initialMilli > 0n) {
+      await tx.insert(stockMovements).values({
+        storeId: params.storeId,
+        productId: product.id,
+        movementType: 'adjustment',
+        quantityDelta: initialStr,
+        quantityBefore: '0.000',
+        quantityAfter: initialStr,
+        unitCostPiastres: product.costPricePiastres,
+        referenceType: 'initial_stock',
+        referenceId: product.id,
+        reason: 'Initial E2E product stock',
+        createdBy: params.createdBy,
+      });
+    }
+
+    return product;
+  });
+}
+
+export interface SeedE2eScaleConfigParams {
+  storeId: string;
+  name: string;
+  prefix: string;
+  barcodeLength?: number;
+  productCodeLength: number;
+  valueType: ScaleValueType;
+  valueLength: number;
+  valueDecimals: number;
+  hasCheckDigit?: boolean;
+  isActive?: boolean;
+}
+
+export async function seedScaleBarcodeConfigForE2e(
+  params: SeedE2eScaleConfigParams,
+): Promise<ScaleBarcodeConfigRow> {
+  const db = getTestDb();
+  const [config] = await db
+    .insert(scaleBarcodeConfigs)
+    .values({
+      storeId: params.storeId,
+      name: params.name,
+      prefix: params.prefix,
+      barcodeLength: params.barcodeLength ?? 13,
+      productCodeLength: params.productCodeLength,
+      valueType: params.valueType,
+      valueLength: params.valueLength,
+      valueDecimals: params.valueDecimals,
+      hasCheckDigit: params.hasCheckDigit ?? true,
+      isActive: params.isActive ?? true,
+    })
+    .returning();
+
+  if (!config) {
+    throw new Error(`Failed to seed scale config "${params.prefix}"`);
+  }
+  return config;
+}
+
+export interface E2eSaleRecord {
+  id: string;
+  storeId: string;
+  shiftId: string;
+  cashierId: string;
+  invoiceNumber: bigint;
+  idempotencyKey: string;
+  status: string;
+  paymentMethod: string;
+  subtotalPiastres: bigint;
+  discountPiastres: bigint;
+  totalPiastres: bigint;
+  paidPiastres: bigint;
+  changePiastres: bigint;
+  totalCostPiastres: bigint;
+  grossProfitPiastres: bigint;
+}
+
+export async function listSalesForStore(
+  storeId: string,
+): Promise<E2eSaleRecord[]> {
+  const { pool } = getConnection();
+  const result = await pool.query<{
+    id: string;
+    store_id: string;
+    shift_id: string;
+    cashier_id: string;
+    invoice_number: string;
+    idempotency_key: string;
+    status: string;
+    payment_method: string;
+    subtotal_piastres: string;
+    discount_piastres: string;
+    total_piastres: string;
+    paid_piastres: string;
+    change_piastres: string;
+    total_cost_piastres: string;
+    gross_profit_piastres: string;
+  }>(
+    `SELECT id, store_id, shift_id, cashier_id, invoice_number, idempotency_key,
+            status, payment_method, subtotal_piastres, discount_piastres,
+            total_piastres, paid_piastres, change_piastres,
+            total_cost_piastres, gross_profit_piastres
+     FROM sales
+     WHERE store_id = $1 AND deleted_at IS NULL
+     ORDER BY invoice_number ASC`,
+    [storeId],
+  );
+  return result.rows.map((row) => ({
+    id: row.id,
+    storeId: row.store_id,
+    shiftId: row.shift_id,
+    cashierId: row.cashier_id,
+    invoiceNumber: BigInt(row.invoice_number),
+    idempotencyKey: row.idempotency_key,
+    status: row.status,
+    paymentMethod: row.payment_method,
+    subtotalPiastres: BigInt(row.subtotal_piastres),
+    discountPiastres: BigInt(row.discount_piastres),
+    totalPiastres: BigInt(row.total_piastres),
+    paidPiastres: BigInt(row.paid_piastres),
+    changePiastres: BigInt(row.change_piastres),
+    totalCostPiastres: BigInt(row.total_cost_piastres),
+    grossProfitPiastres: BigInt(row.gross_profit_piastres),
+  }));
+}
+
+export interface E2eSalePaymentRecord {
+  id: string;
+  storeId: string;
+  saleId: string;
+  method: string;
+  amountPiastres: bigint;
+  reference: string | null;
+}
+
+export async function listSalePaymentsForSale(
+  storeId: string,
+  saleId: string,
+): Promise<E2eSalePaymentRecord[]> {
+  const { pool } = getConnection();
+  const result = await pool.query<{
+    id: string;
+    store_id: string;
+    sale_id: string;
+    method: string;
+    amount_piastres: string;
+    reference: string | null;
+  }>(
+    `SELECT id, store_id, sale_id, method, amount_piastres, reference
+     FROM sale_payments
+     WHERE store_id = $1 AND sale_id = $2
+     ORDER BY created_at ASC`,
+    [storeId, saleId],
+  );
+  return result.rows.map((row) => ({
+    id: row.id,
+    storeId: row.store_id,
+    saleId: row.sale_id,
+    method: row.method,
+    amountPiastres: BigInt(row.amount_piastres),
+    reference: row.reference,
+  }));
+}
+
+export async function listStockMovementsForStore(
+  storeId: string,
+  movementType?: StockMovementType,
+): Promise<E2eStockMovementRecord[]> {
+  const { pool } = getConnection();
+  const queryText = movementType
+    ? `SELECT id, store_id, product_id, movement_type, quantity_delta, quantity_before, quantity_after,
+              unit_cost_piastres, reference_type, reference_id, reason
+       FROM stock_movements
+       WHERE store_id = $1 AND movement_type = $2
+       ORDER BY created_at ASC`
+    : `SELECT id, store_id, product_id, movement_type, quantity_delta, quantity_before, quantity_after,
+              unit_cost_piastres, reference_type, reference_id, reason
+       FROM stock_movements
+       WHERE store_id = $1
+       ORDER BY created_at ASC`;
+
+  const result = await pool.query<{
+    id: string;
+    store_id: string;
+    product_id: string;
+    movement_type: string;
+    quantity_delta: string;
+    quantity_before: string;
+    quantity_after: string;
+    unit_cost_piastres: string | null;
+    reference_type: string;
+    reference_id: string;
+    reason: string | null;
+  }>(queryText, movementType ? [storeId, movementType] : [storeId]);
+
+  return result.rows.map((row) => ({
+    id: row.id,
+    storeId: row.store_id,
+    productId: row.product_id,
+    movementType: row.movement_type,
+    quantityDelta: row.quantity_delta,
+    quantityBefore: row.quantity_before,
+    quantityAfter: row.quantity_after,
+    unitCostPiastres:
+      row.unit_cost_piastres !== null ? BigInt(row.unit_cost_piastres) : null,
+    referenceType: row.reference_type,
+    referenceId: row.reference_id,
+    reason: row.reason,
   }));
 }
