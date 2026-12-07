@@ -4,7 +4,13 @@ import { ar } from '../i18n/ar.ts';
 interface HomePageProps {
   session: MeResponse;
   onNavigate: (
-    path: '/users' | '/products' | '/scale-configs' | '/stock' | '/settings',
+    path:
+      | '/pos'
+      | '/users'
+      | '/products'
+      | '/scale-configs'
+      | '/stock'
+      | '/settings',
   ) => void;
   onLogout: () => void;
 }
@@ -23,6 +29,14 @@ export function HomePage({ session, onNavigate, onLogout }: HomePageProps) {
           <span>{store.nameAr}</span>
         </div>
         <nav className="topbar-actions" aria-label={ar.nav.home}>
+          <button
+            type="button"
+            className="btn-primary"
+            data-testid="nav-pos"
+            onClick={() => onNavigate('/pos')}
+          >
+            {ar.nav.pos}
+          </button>
           <button
             type="button"
             className="btn-secondary"
@@ -109,6 +123,16 @@ export function HomePage({ session, onNavigate, onLogout }: HomePageProps) {
       <section className="card" data-testid="home-nav-cards">
         <h2>{ar.home.quickNavTitle}</h2>
         <div className="nav-cards-grid">
+          <button
+            type="button"
+            className="nav-card"
+            data-testid="home-card-pos"
+            onClick={() => onNavigate('/pos')}
+          >
+            <strong>{ar.nav.pos}</strong>
+            <span className="muted small-text">{ar.home.posCardDesc}</span>
+          </button>
+
           <button
             type="button"
             className="nav-card"
