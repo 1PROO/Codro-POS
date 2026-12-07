@@ -1,0 +1,4 @@
+# Codro POS — Overnight Orchestration Log
+
+- **2026-12-07T06:48:00+02:00** | **Init** | Read project docs (`AGENTS.md`, `HANDOFF.md`, `PLAN.md`, `PRD.md`, `data-model.md`, `open-questions.md`, `adr/*`, `skills/*`). Defined `codro-engineer` and `codro-reviewer` subagents. Initialized `docs/DECISIONS_LOG.md` and `docs/OVERNIGHT_LOG.md` on `feat/phase-2-schema`.
+- **2026-12-07T06:54:30+02:00** | **Phase 2 Manual Checklist & Verify** | Reset Docker Postgres (`pos_dev` + `pos_test`), ran `db:migrate`, `bootstrap:owner`, `db:seed` x2 (40 products, 43 barcodes, 40 stock_levels, 40->0 new stock_movements), verified 18 tables, `EXPLAIN` index scan on `product_barcodes_store_barcode_active_idx`, negative price `CHECK` violation, and `stock_movements` append-only trigger rejection. `pnpm verify` PASS (79 tests: 42 shared, 2 web, 19 db, 16 api); `pnpm audit --audit-level=high` PASS (0 HIGH/CRITICAL).
