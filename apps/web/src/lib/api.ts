@@ -17,7 +17,6 @@ import type {
   ProductBarcodeDto,
   ProductCashierDto,
   ProductManagerDto,
-  ProductSoldBy,
   ReceiveStockRequest,
   ReceiveStockResponse,
   SafeUser,
@@ -41,7 +40,6 @@ export type ProductDto = ProductCashierDto | ProductManagerDto;
 export interface ListProductsParams {
   search?: string;
   categoryId?: string;
-  soldBy?: ProductSoldBy;
   isPublished?: boolean;
 }
 
@@ -251,16 +249,13 @@ export function listProducts(
 ): Promise<{ products: ProductDto[] }> {
   const qs = new URLSearchParams();
   if (params?.search) {
-    qs.set('search', params.search);
+    qs.set('q', params.search);
   }
   if (params?.categoryId) {
     qs.set('categoryId', params.categoryId);
   }
-  if (params?.soldBy) {
-    qs.set('soldBy', params.soldBy);
-  }
   if (params?.isPublished !== undefined) {
-    qs.set('isPublished', String(params.isPublished));
+    qs.set('publishedOnly', params.isPublished ? 'true' : 'false');
   }
   const queryString = qs.toString();
   const url = queryString ? `/api/products?${queryString}` : '/api/products';
@@ -274,9 +269,8 @@ export function getProduct(id: string): Promise<{ product: ProductDto }> {
 }
 
 export function lookupBarcode(barcode: string): Promise<BarcodeLookupResponse> {
-  const qs = new URLSearchParams({ barcode });
   return requestJson<BarcodeLookupResponse>(
-    `/api/products/lookup?${qs.toString()}`,
+    `/api/products/lookup/${encodeURIComponent(barcode)}`,
   );
 }
 
@@ -352,14 +346,19 @@ export function getScalePresets(): Promise<{
   );
 }
 
-export function listScaleConfigs(): Promise<{ configs: ScaleConfigDto[] }> {
-  return requestJson<{ configs: ScaleConfigDto[] }>('/api/scale-configs');
+export function listScaleConfigs(
+  includeInactive = true,
+): Promise<{ scaleConfigs: ScaleConfigDto[] }> {
+  const url = includeInactive
+    ? '/api/scale-configs?includeInactive=true'
+    : '/api/scale-configs';
+  return requestJson<{ scaleConfigs: ScaleConfigDto[] }>(url);
 }
 
 export function createScaleConfig(
   payload: CreateScaleConfigRequest,
-): Promise<{ config: ScaleConfigDto }> {
-  return requestJson<{ config: ScaleConfigDto }>('/api/scale-configs', {
+): Promise<{ scaleConfig: ScaleConfigDto }> {
+  return requestJson<{ scaleConfig: ScaleConfigDto }>('/api/scale-configs', {
     method: 'POST',
     body: JSON.stringify(payload),
   });
@@ -377,8 +376,8 @@ export function inferScaleConfig(
 export function updateScaleConfig(
   id: string,
   payload: UpdateScaleConfigRequest,
-): Promise<{ config: ScaleConfigDto }> {
-  return requestJson<{ config: ScaleConfigDto }>(
+): Promise<{ scaleConfig: ScaleConfigDto }> {
+  return requestJson<{ scaleConfig: ScaleConfigDto }>(
     `/api/scale-configs/${encodeURIComponent(id)}`,
     {
       method: 'PATCH',

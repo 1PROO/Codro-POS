@@ -97,7 +97,7 @@ export function ScaleConfigsPage({
         ]);
         if (cancelled) return;
         setPresets(presetsRes.presets);
-        setConfigs(configsRes.configs);
+        setConfigs(configsRes.scaleConfigs);
         setForbidden(false);
       })
       .catch((err: unknown) => {
@@ -178,8 +178,8 @@ export function ScaleConfigsPage({
     setSuccessMsg(null);
     setSavingInferred(true);
     try {
-      const { config } = await createScaleConfig(inferredResult.config);
-      setConfigs((prev) => [config, ...prev]);
+      const { scaleConfig } = await createScaleConfig(inferredResult.config);
+      setConfigs((prev) => [scaleConfig, ...prev]);
       setInferredResult(null);
       setSampleBarcode('');
       setKnownProductCode('');
@@ -219,7 +219,7 @@ export function ScaleConfigsPage({
 
     setCreatingManual(true);
     try {
-      const { config } = await createScaleConfig({
+      const { scaleConfig } = await createScaleConfig({
         name: manualName.trim(),
         prefix: prefix.trim(),
         barcodeLength: bLen,
@@ -230,7 +230,7 @@ export function ScaleConfigsPage({
         hasCheckDigit,
         isActive: true,
       });
-      setConfigs((prev) => [config, ...prev]);
+      setConfigs((prev) => [scaleConfig, ...prev]);
       setSuccessMsg(ar.scaleConfigs.createdSuccess);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
@@ -247,10 +247,12 @@ export function ScaleConfigsPage({
     setError(null);
     setSuccessMsg(null);
     try {
-      const { config } = await updateScaleConfig(cfg.id, {
+      const { scaleConfig } = await updateScaleConfig(cfg.id, {
         isActive: !cfg.isActive,
       });
-      setConfigs((prev) => prev.map((c) => (c.id === config.id ? config : c)));
+      setConfigs((prev) =>
+        prev.map((c) => (c.id === scaleConfig.id ? scaleConfig : c)),
+      );
       setSuccessMsg(ar.scaleConfigs.updatedSuccess);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
