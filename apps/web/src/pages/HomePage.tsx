@@ -3,16 +3,16 @@ import { ar } from '../i18n/ar.ts';
 
 interface HomePageProps {
   session: MeResponse;
-  onNavigateUsers: () => void;
+  onNavigate: (
+    path: '/users' | '/products' | '/scale-configs' | '/stock' | '/settings',
+  ) => void;
   onLogout: () => void;
 }
 
-export function HomePage({
-  session,
-  onNavigateUsers,
-  onLogout,
-}: HomePageProps) {
+export function HomePage({ session, onNavigate, onLogout }: HomePageProps) {
   const { user, store } = session;
+  const isOwner = user.role === 'owner';
+  const isManagerOrOwner = user.role === 'owner' || user.role === 'manager';
 
   return (
     <main className="page-shell" dir="rtl">
@@ -22,20 +22,64 @@ export function HomePage({
           <span className="sep">•</span>
           <span>{store.nameAr}</span>
         </div>
-        <div className="topbar-actions">
-          {user.role === 'owner' && (
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={onNavigateUsers}
-            >
-              {ar.nav.users}
-            </button>
+        <nav className="topbar-actions" aria-label={ar.nav.home}>
+          <button
+            type="button"
+            className="btn-secondary"
+            data-testid="nav-products"
+            onClick={() => onNavigate('/products')}
+          >
+            {ar.nav.products}
+          </button>
+          {isManagerOrOwner && (
+            <>
+              <button
+                type="button"
+                className="btn-secondary"
+                data-testid="nav-stock"
+                onClick={() => onNavigate('/stock')}
+              >
+                {ar.nav.stock}
+              </button>
+              <button
+                type="button"
+                className="btn-secondary"
+                data-testid="nav-scale-configs"
+                onClick={() => onNavigate('/scale-configs')}
+              >
+                {ar.nav.scaleConfigs}
+              </button>
+            </>
           )}
-          <button type="button" className="btn-danger" onClick={onLogout}>
+          {isOwner && (
+            <>
+              <button
+                type="button"
+                className="btn-secondary"
+                data-testid="nav-settings"
+                onClick={() => onNavigate('/settings')}
+              >
+                {ar.nav.settings}
+              </button>
+              <button
+                type="button"
+                className="btn-secondary"
+                data-testid="nav-users"
+                onClick={() => onNavigate('/users')}
+              >
+                {ar.nav.users}
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            className="btn-danger"
+            data-testid="nav-logout"
+            onClick={onLogout}
+          >
             {ar.nav.logout}
           </button>
-        </div>
+        </nav>
       </header>
 
       <section className="card">
@@ -60,18 +104,77 @@ export function HomePage({
         </dl>
 
         <p className="muted">{ar.home.phaseNotice}</p>
+      </section>
 
-        {user.role === 'owner' && (
-          <div className="actions-row">
-            <button
-              type="button"
-              className="btn-primary"
-              onClick={onNavigateUsers}
-            >
-              {ar.home.manageUsersCta}
-            </button>
-          </div>
-        )}
+      <section className="card" data-testid="home-nav-cards">
+        <h2>{ar.home.quickNavTitle}</h2>
+        <div className="nav-cards-grid">
+          <button
+            type="button"
+            className="nav-card"
+            data-testid="home-card-products"
+            onClick={() => onNavigate('/products')}
+          >
+            <strong>{ar.nav.products}</strong>
+            <span className="muted small-text">{ar.home.productsCardDesc}</span>
+          </button>
+
+          {isManagerOrOwner && (
+            <>
+              <button
+                type="button"
+                className="nav-card"
+                data-testid="home-card-stock"
+                onClick={() => onNavigate('/stock')}
+              >
+                <strong>{ar.nav.stock}</strong>
+                <span className="muted small-text">
+                  {ar.home.stockCardDesc}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                className="nav-card"
+                data-testid="home-card-scale-configs"
+                onClick={() => onNavigate('/scale-configs')}
+              >
+                <strong>{ar.nav.scaleConfigs}</strong>
+                <span className="muted small-text">
+                  {ar.home.scaleConfigsCardDesc}
+                </span>
+              </button>
+            </>
+          )}
+
+          {isOwner && (
+            <>
+              <button
+                type="button"
+                className="nav-card"
+                data-testid="home-card-settings"
+                onClick={() => onNavigate('/settings')}
+              >
+                <strong>{ar.nav.settings}</strong>
+                <span className="muted small-text">
+                  {ar.home.settingsCardDesc}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                className="nav-card"
+                data-testid="home-card-users"
+                onClick={() => onNavigate('/users')}
+              >
+                <strong>{ar.nav.users}</strong>
+                <span className="muted small-text">
+                  {ar.home.usersCardDesc}
+                </span>
+              </button>
+            </>
+          )}
+        </div>
       </section>
     </main>
   );

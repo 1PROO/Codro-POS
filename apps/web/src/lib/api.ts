@@ -1,13 +1,49 @@
 import type {
+  AddProductBarcodeRequest,
   ApiErrorCode,
   ApiErrorResponse,
+  BarcodeLookupResponse,
+  CategoryDto,
+  CreateCategoryRequest,
+  CreateProductRequest,
+  CreateScaleConfigRequest,
   CreateUserRequest,
+  ImportCsvRequest,
+  ImportCsvResponse,
+  InferScaleConfigRequest,
+  InferScaleConfigResponse,
   LoginRequest,
   MeResponse,
+  ProductBarcodeDto,
+  ProductCashierDto,
+  ProductManagerDto,
+  ProductSoldBy,
+  ReceiveStockRequest,
+  ReceiveStockResponse,
   SafeUser,
+  ScaleBarcodeConfigLike,
+  ScaleConfigDto,
+  StockMovementDto,
+  StoreFeatureDto,
+  StoreFeatureKey,
+  StoreSettingsDto,
+  UpdateCategoryRequest,
+  UpdateProductRequest,
+  UpdateScaleConfigRequest,
+  UpdateStoreFeatureRequest,
+  UpdateStoreSettingsRequest,
   UpdateUserRequest,
 } from '@codro/shared';
 import { ar } from '../i18n/ar.ts';
+
+export type ProductDto = ProductCashierDto | ProductManagerDto;
+
+export interface ListProductsParams {
+  search?: string;
+  categoryId?: string;
+  soldBy?: ProductSoldBy;
+  isPublished?: boolean;
+}
 
 export class ApiError extends Error {
   readonly status: number;
@@ -87,8 +123,14 @@ async function requestJson<T>(url: string, init: RequestInit = {}): Promise<T> {
     throw new ApiError(response.status, code, message, retryAfterSeconds);
   }
 
+  if (response.status === 204) {
+    return { ok: true } as T;
+  }
+
   return (await response.json()) as T;
 }
+
+// --- Auth & Users ---
 
 export function fetchMe(): Promise<MeResponse> {
   return requestJson<MeResponse>('/api/me');
@@ -124,8 +166,252 @@ export function updateUser(
   id: string,
   payload: UpdateUserRequest,
 ): Promise<{ user: SafeUser }> {
-  return requestJson<{ user: SafeUser }>(`/api/users/${id}`, {
+  return requestJson<{ user: SafeUser }>(
+    `/api/users/${encodeURIComponent(id)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+// --- Store Features & Settings ---
+
+export function listStoreFeatures(): Promise<{ features: StoreFeatureDto[] }> {
+  return requestJson<{ features: StoreFeatureDto[] }>('/api/store/features');
+}
+
+export function updateStoreFeature(
+  key: StoreFeatureKey,
+  payload: UpdateStoreFeatureRequest,
+): Promise<{ feature: StoreFeatureDto }> {
+  return requestJson<{ feature: StoreFeatureDto }>(
+    `/api/store/features/${encodeURIComponent(key)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export function getStoreSettings(): Promise<{ settings: StoreSettingsDto }> {
+  return requestJson<{ settings: StoreSettingsDto }>('/api/store/settings');
+}
+
+export function updateStoreSettings(
+  payload: UpdateStoreSettingsRequest,
+): Promise<{ settings: StoreSettingsDto }> {
+  return requestJson<{ settings: StoreSettingsDto }>('/api/store/settings', {
     method: 'PATCH',
     body: JSON.stringify(payload),
   });
+}
+
+// --- Categories ---
+
+export function listCategories(): Promise<{ categories: CategoryDto[] }> {
+  return requestJson<{ categories: CategoryDto[] }>('/api/categories');
+}
+
+export function createCategory(
+  payload: CreateCategoryRequest,
+): Promise<{ category: CategoryDto }> {
+  return requestJson<{ category: CategoryDto }>('/api/categories', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateCategory(
+  id: string,
+  payload: UpdateCategoryRequest,
+): Promise<{ category: CategoryDto }> {
+  return requestJson<{ category: CategoryDto }>(
+    `/api/categories/${encodeURIComponent(id)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export function deleteCategory(id: string): Promise<{ ok: true }> {
+  return requestJson<{ ok: true }>(
+    `/api/categories/${encodeURIComponent(id)}`,
+    {
+      method: 'DELETE',
+    },
+  );
+}
+
+// --- Products & Barcodes ---
+
+export function listProducts(
+  params?: ListProductsParams,
+): Promise<{ products: ProductDto[] }> {
+  const qs = new URLSearchParams();
+  if (params?.search) {
+    qs.set('search', params.search);
+  }
+  if (params?.categoryId) {
+    qs.set('categoryId', params.categoryId);
+  }
+  if (params?.soldBy) {
+    qs.set('soldBy', params.soldBy);
+  }
+  if (params?.isPublished !== undefined) {
+    qs.set('isPublished', String(params.isPublished));
+  }
+  const queryString = qs.toString();
+  const url = queryString ? `/api/products?${queryString}` : '/api/products';
+  return requestJson<{ products: ProductDto[] }>(url);
+}
+
+export function getProduct(id: string): Promise<{ product: ProductDto }> {
+  return requestJson<{ product: ProductDto }>(
+    `/api/products/${encodeURIComponent(id)}`,
+  );
+}
+
+export function lookupBarcode(barcode: string): Promise<BarcodeLookupResponse> {
+  const qs = new URLSearchParams({ barcode });
+  return requestJson<BarcodeLookupResponse>(
+    `/api/products/lookup?${qs.toString()}`,
+  );
+}
+
+export function createProduct(
+  payload: CreateProductRequest,
+): Promise<{ product: ProductManagerDto }> {
+  return requestJson<{ product: ProductManagerDto }>('/api/products', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateProduct(
+  id: string,
+  payload: UpdateProductRequest,
+): Promise<{ product: ProductManagerDto }> {
+  return requestJson<{ product: ProductManagerDto }>(
+    `/api/products/${encodeURIComponent(id)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export function deleteProduct(id: string): Promise<{ ok: true }> {
+  return requestJson<{ ok: true }>(`/api/products/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+}
+
+export function addProductBarcode(
+  productId: string,
+  payload: AddProductBarcodeRequest,
+): Promise<{ barcode: ProductBarcodeDto }> {
+  return requestJson<{ barcode: ProductBarcodeDto }>(
+    `/api/products/${encodeURIComponent(productId)}/barcodes`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export function deleteProductBarcode(
+  productId: string,
+  barcodeId: string,
+): Promise<{ ok: true }> {
+  return requestJson<{ ok: true }>(
+    `/api/products/${encodeURIComponent(productId)}/barcodes/${encodeURIComponent(barcodeId)}`,
+    {
+      method: 'DELETE',
+    },
+  );
+}
+
+export function importProductsCsv(
+  payload: ImportCsvRequest,
+): Promise<ImportCsvResponse> {
+  return requestJson<ImportCsvResponse>('/api/products/import-csv', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+// --- Scale Configs ---
+
+export function getScalePresets(): Promise<{
+  presets: ScaleBarcodeConfigLike[];
+}> {
+  return requestJson<{ presets: ScaleBarcodeConfigLike[] }>(
+    '/api/scale-configs/presets',
+  );
+}
+
+export function listScaleConfigs(): Promise<{ configs: ScaleConfigDto[] }> {
+  return requestJson<{ configs: ScaleConfigDto[] }>('/api/scale-configs');
+}
+
+export function createScaleConfig(
+  payload: CreateScaleConfigRequest,
+): Promise<{ config: ScaleConfigDto }> {
+  return requestJson<{ config: ScaleConfigDto }>('/api/scale-configs', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function inferScaleConfig(
+  payload: InferScaleConfigRequest,
+): Promise<InferScaleConfigResponse> {
+  return requestJson<InferScaleConfigResponse>('/api/scale-configs/infer', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateScaleConfig(
+  id: string,
+  payload: UpdateScaleConfigRequest,
+): Promise<{ config: ScaleConfigDto }> {
+  return requestJson<{ config: ScaleConfigDto }>(
+    `/api/scale-configs/${encodeURIComponent(id)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export function deleteScaleConfig(id: string): Promise<{ ok: true }> {
+  return requestJson<{ ok: true }>(
+    `/api/scale-configs/${encodeURIComponent(id)}`,
+    {
+      method: 'DELETE',
+    },
+  );
+}
+
+// --- Stock Receiving & Movements ---
+
+export function receiveStock(
+  payload: ReceiveStockRequest,
+): Promise<ReceiveStockResponse> {
+  return requestJson<ReceiveStockResponse>('/api/stock/receive', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function listStockMovements(
+  productId?: string,
+): Promise<{ movements: StockMovementDto[] }> {
+  const url = productId
+    ? `/api/stock/movements?${new URLSearchParams({ productId }).toString()}`
+    : '/api/stock/movements';
+  return requestJson<{ movements: StockMovementDto[] }>(url);
 }
