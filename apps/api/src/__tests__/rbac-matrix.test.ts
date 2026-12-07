@@ -652,6 +652,104 @@ describe('RBAC role matrix across all routes', () => {
       200,
     );
 
+    // Phase 4: Shifts & Sales
+    const openShiftPayload = { openingCashPiastres: 10000 };
+    expect(
+      (await req('POST', '/api/shifts/open', undefined, openShiftPayload))
+        .status,
+    ).toBe(401);
+    expect(
+      (await req('POST', '/api/shifts/open', ownerCookie, openShiftPayload))
+        .status,
+    ).toBe(201);
+    expect(
+      (await req('POST', '/api/shifts/open', managerCookie, openShiftPayload))
+        .status,
+    ).toBe(201);
+    expect(
+      (await req('POST', '/api/shifts/open', cashierCookie, openShiftPayload))
+        .status,
+    ).toBe(201);
+
+    expect((await req('GET', '/api/shifts/current')).status).toBe(401);
+    expect((await req('GET', '/api/shifts/current', ownerCookie)).status).toBe(
+      200,
+    );
+    expect(
+      (await req('GET', '/api/shifts/current', managerCookie)).status,
+    ).toBe(200);
+    expect(
+      (await req('GET', '/api/shifts/current', cashierCookie)).status,
+    ).toBe(200);
+
+    const makeSalePayload = (key: string) => ({
+      idempotencyKey: key,
+      items: [{ productId: createdProdId, quantity: '1' }],
+      payments: [{ method: 'cash', amountPiastres: 1600 }],
+    });
+    expect(
+      (
+        await req(
+          'POST',
+          '/api/sales',
+          undefined,
+          makeSalePayload('rbac-unauth'),
+        )
+      ).status,
+    ).toBe(401);
+    const ownerSaleRes = await req(
+      'POST',
+      '/api/sales',
+      ownerCookie,
+      makeSalePayload('rbac-owner'),
+    );
+    expect(ownerSaleRes.status).toBe(201);
+    const ownerSaleId = (
+      (await ownerSaleRes.json()) as { sale: { id: string } }
+    ).sale.id;
+
+    const managerSaleRes = await req(
+      'POST',
+      '/api/sales',
+      managerCookie,
+      makeSalePayload('rbac-manager'),
+    );
+    expect(managerSaleRes.status).toBe(201);
+
+    const cashierSaleRes = await req(
+      'POST',
+      '/api/sales',
+      cashierCookie,
+      makeSalePayload('rbac-cashier'),
+    );
+    expect(cashierSaleRes.status).toBe(201);
+    const cashierSaleBody = (await cashierSaleRes.json()) as {
+      sale: Record<string, unknown> & { id: string };
+    };
+    expect('totalCostPiastres' in cashierSaleBody.sale).toBe(false);
+    expect('grossProfitPiastres' in cashierSaleBody.sale).toBe(false);
+    const cashierSaleId = cashierSaleBody.sale.id;
+
+    expect((await req('GET', '/api/sales')).status).toBe(401);
+    expect((await req('GET', '/api/sales', ownerCookie)).status).toBe(200);
+    expect((await req('GET', '/api/sales', managerCookie)).status).toBe(200);
+    expect((await req('GET', '/api/sales', cashierCookie)).status).toBe(200);
+
+    expect((await req('GET', `/api/sales/${cashierSaleId}`)).status).toBe(401);
+    expect(
+      (await req('GET', `/api/sales/${cashierSaleId}`, ownerCookie)).status,
+    ).toBe(200);
+    expect(
+      (await req('GET', `/api/sales/${cashierSaleId}`, managerCookie)).status,
+    ).toBe(200);
+    expect(
+      (await req('GET', `/api/sales/${cashierSaleId}`, cashierCookie)).status,
+    ).toBe(200);
+    // IDOR: cashier cannot read owner's sale
+    expect(
+      (await req('GET', `/api/sales/${ownerSaleId}`, cashierCookie)).status,
+    ).toBe(404);
+
     // Cleanup DELETE product & category RBAC
     expect((await req('DELETE', `/api/products/${createdProdId}`)).status).toBe(
       401,
