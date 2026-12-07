@@ -145,13 +145,8 @@ export const CORE_ROUTE_POLICIES: Readonly<Record<string, RoutePolicy>> = {
     access: 'authenticated',
     roles: ['owner', 'manager'],
   },
-};
 
-/**
- * Phase 4 route policy specification for Wave 2 (`p4-sale-core`) to merge into
- * `CORE_ROUTE_POLICIES` when the corresponding routes are registered in `app.ts`.
- */
-export const PHASE4_ROUTE_POLICY_SPEC: Readonly<Record<string, RoutePolicy>> = {
+  // Phase 4: Shifts & Sales
   'POST /api/shifts/open': {
     access: 'authenticated',
     roles: ['owner', 'manager', 'cashier'],
