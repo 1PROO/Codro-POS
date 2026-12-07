@@ -3,6 +3,7 @@ import {
   bigintToSafeInt,
   calculateLineTotalPiastres,
   calculateWeightedAverageCostPiastres,
+  deriveQuantityMilliFromPricePiastres,
   formatMilli,
   parseQuantityToMilli,
   positiveQuantityStringSchema,
@@ -268,5 +269,72 @@ describe('calculateWeightedAverageCostPiastres', () => {
     expect(() =>
       calculateWeightedAverageCostPiastres(0n, -1n, 1000n, 100n),
     ).toThrow(RangeError);
+  });
+});
+
+describe('deriveQuantityMilliFromPricePiastres', () => {
+  it('computes exact divisions and huge bigints without floats', () => {
+    expect(deriveQuantityMilliFromPricePiastres(16000n, 32000n)).toBe(500n);
+    expect(deriveQuantityMilliFromPricePiastres(32000n, 32000n)).toBe(1000n);
+    expect(deriveQuantityMilliFromPricePiastres(48000n, 32000n)).toBe(1500n);
+    expect(deriveQuantityMilliFromPricePiastres(4188n, 12500n)).toBe(335n);
+
+    // Beyond MAX_SAFE_INTEGER precision
+    expect(
+      deriveQuantityMilliFromPricePiastres(
+        9_007_199_254_740_993n,
+        9_007_199_254_740_993n,
+      ),
+    ).toBe(1000n);
+    expect(
+      deriveQuantityMilliFromPricePiastres(
+        18_014_398_509_481_986n,
+        9_007_199_254_740_993n,
+      ),
+    ).toBe(2000n);
+  });
+
+  it.each([
+    // Exact .5 milli ties -> round up
+    { total: 1n, unit: 2000n, expected: 1n },
+    { total: 3n, unit: 2000n, expected: 2n },
+    { total: 5n, unit: 2000n, expected: 3n },
+    { total: 1n, unit: 2n, expected: 500n },
+    { total: 3n, unit: 400n, expected: 8n }, // 7.5 -> 8
+    // Strictly < .5 milli -> round down (unless clamped to 1n)
+    { total: 10000n, unit: 30000n, expected: 333n }, // 333.333... -> 333
+    { total: 3n, unit: 2001n, expected: 1n }, // 1.499... -> 1
+    // Strictly > .5 milli -> round up
+    { total: 20000n, unit: 30000n, expected: 667n }, // 666.666... -> 667
+    { total: 3n, unit: 1999n, expected: 2n }, // 1.5007... -> 2
+  ])(
+    'applies half-up rounding for total=$total / unit=$unit -> $expected',
+    ({ total, unit, expected }) => {
+      expect(deriveQuantityMilliFromPricePiastres(total, unit)).toBe(expected);
+    },
+  );
+
+  it('clamps tiny positive ratios below 0.5 milli to 1n', () => {
+    expect(deriveQuantityMilliFromPricePiastres(1n, 2001n)).toBe(1n);
+    expect(deriveQuantityMilliFromPricePiastres(1n, 1_000_000n)).toBe(1n);
+    expect(deriveQuantityMilliFromPricePiastres(10n, 100_000n)).toBe(1n);
+  });
+
+  it('throws RangeError for zero or negative inputs', () => {
+    expect(() => deriveQuantityMilliFromPricePiastres(0n, 100n)).toThrow(
+      RangeError,
+    );
+    expect(() => deriveQuantityMilliFromPricePiastres(-1n, 100n)).toThrow(
+      RangeError,
+    );
+    expect(() => deriveQuantityMilliFromPricePiastres(100n, 0n)).toThrow(
+      RangeError,
+    );
+    expect(() => deriveQuantityMilliFromPricePiastres(100n, -1n)).toThrow(
+      RangeError,
+    );
+    expect(() => deriveQuantityMilliFromPricePiastres(0n, 0n)).toThrow(
+      RangeError,
+    );
   });
 });

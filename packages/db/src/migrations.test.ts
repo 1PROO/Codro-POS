@@ -74,7 +74,71 @@ async function withTempDatabase(
   }
 }
 
-describe('migrations 0000 and 0001', () => {
+async function assertSalesIdempotencyPayloadHashColumn(
+  pool: Pool,
+): Promise<void> {
+  const colRes = await pool.query<{
+    column_name: string;
+    data_type: string;
+    is_nullable: string;
+  }>(
+    `SELECT column_name, data_type, is_nullable
+     FROM information_schema.columns
+     WHERE table_schema = 'public'
+       AND table_name = 'sales'
+       AND column_name = 'idempotency_payload_hash'`,
+  );
+  expect(colRes.rows).toEqual([
+    {
+      column_name: 'idempotency_payload_hash',
+      data_type: 'text',
+      is_nullable: 'YES',
+    },
+  ]);
+}
+
+async function applyBaselineMigrations(
+  pool: Pool,
+  tags: readonly string[],
+): Promise<void> {
+  const journal = JSON.parse(
+    fs.readFileSync(path.join(drizzleDir, 'meta/_journal.json'), 'utf8'),
+  ) as { entries: Array<{ idx: number; tag: string; when: number }> };
+
+  await pool.query(`CREATE SCHEMA IF NOT EXISTS "drizzle"`);
+  await pool.query(
+    `CREATE TABLE IF NOT EXISTS "drizzle"."__drizzle_migrations" (
+      id SERIAL PRIMARY KEY,
+      hash text NOT NULL,
+      created_at bigint
+    )`,
+  );
+
+  for (const tag of tags) {
+    const entry = journal.entries.find((e) => e.tag === tag);
+    if (!entry) throw new Error(`Missing journal entry ${tag}`);
+
+    const sqlContent = fs.readFileSync(
+      path.join(drizzleDir, `${tag}.sql`),
+      'utf8',
+    );
+    const hash = crypto.createHash('sha256').update(sqlContent).digest('hex');
+
+    for (const stmt of sqlContent.split('--> statement-breakpoint')) {
+      const trimmed = stmt.trim();
+      if (trimmed.length > 0) {
+        await pool.query(trimmed);
+      }
+    }
+
+    await pool.query(
+      `INSERT INTO "drizzle"."__drizzle_migrations" (hash, created_at) VALUES ($1, $2)`,
+      [hash, entry.when],
+    );
+  }
+}
+
+describe('migrations 0000, 0001, and 0002', () => {
   it('applies cleanly on a completely empty database with all 18 core tables and no future tables', async () => {
     await withTempDatabase('pos_test_empty', async (tempUrl) => {
       await runMigrations(tempUrl);
@@ -90,6 +154,13 @@ describe('migrations 0000 and 0001', () => {
         for (const futureTable of FORBIDDEN_FUTURE_TABLES) {
           expect(tableNames).not.toContain(futureTable);
         }
+
+        const migRows = await conn.pool.query<{ count: string }>(
+          `SELECT count(*)::text AS count FROM "drizzle"."__drizzle_migrations"`,
+        );
+        expect(migRows.rows[0]?.count).toBe('3');
+
+        await assertSalesIdempotencyPayloadHashColumn(conn.pool);
       } finally {
         await conn.close();
       }
@@ -98,44 +169,13 @@ describe('migrations 0000 and 0001', () => {
 
   it('upgrades a database that already has migration 0000 and Phase 1 rows without losing data', async () => {
     await withTempDatabase('pos_test_upgrade', async (tempUrl) => {
-      const sql0000Path = path.join(drizzleDir, '0000_huge_midnight.sql');
-      const sql0000 = fs.readFileSync(sql0000Path, 'utf8');
-      const hash0000 = crypto
-        .createHash('sha256')
-        .update(sql0000)
-        .digest('hex');
-
-      const journal = JSON.parse(
-        fs.readFileSync(path.join(drizzleDir, 'meta/_journal.json'), 'utf8'),
-      ) as { entries: Array<{ idx: number; when: number }> };
-      const entry0 = journal.entries.find((e) => e.idx === 0);
-      if (!entry0) throw new Error('Missing journal entry 0');
-
       const conn = createDb(tempUrl);
       let storeId: string;
       let userId: string;
       let sessionId: string;
       let auditId: string;
       try {
-        for (const stmt of sql0000.split('--> statement-breakpoint')) {
-          const trimmed = stmt.trim();
-          if (trimmed.length > 0) {
-            await conn.pool.query(trimmed);
-          }
-        }
-
-        await conn.pool.query(`CREATE SCHEMA IF NOT EXISTS "drizzle"`);
-        await conn.pool.query(
-          `CREATE TABLE IF NOT EXISTS "drizzle"."__drizzle_migrations" (
-            id SERIAL PRIMARY KEY,
-            hash text NOT NULL,
-            created_at bigint
-          )`,
-        );
-        await conn.pool.query(
-          `INSERT INTO "drizzle"."__drizzle_migrations" (hash, created_at) VALUES ($1, $2)`,
-          [hash0000, entry0.when],
-        );
+        await applyBaselineMigrations(conn.pool, ['0000_huge_midnight']);
 
         const storeRes = await conn.pool.query<{ id: string }>(
           `INSERT INTO stores (name_ar) VALUES ('متجر قديم') RETURNING id`,
@@ -166,7 +206,7 @@ describe('migrations 0000 and 0001', () => {
         await conn.close();
       }
 
-      // Run Drizzle migrator — must skip 0000 and apply ONLY 0001
+      // Run Drizzle migrator — must skip 0000 and apply 0001 and 0002
       await runMigrations(tempUrl);
 
       const postConn = createDb(tempUrl);
@@ -174,7 +214,9 @@ describe('migrations 0000 and 0001', () => {
         const migRows = await postConn.pool.query<{ count: string }>(
           `SELECT count(*)::text AS count FROM "drizzle"."__drizzle_migrations"`,
         );
-        expect(migRows.rows[0]?.count).toBe('2');
+        expect(migRows.rows[0]?.count).toBe('3');
+
+        await assertSalesIdempotencyPayloadHashColumn(postConn.pool);
 
         const sessCheck = await postConn.pool.query<{ user_id: string }>(
           `SELECT user_id FROM sessions WHERE id = $1`,
@@ -207,6 +249,87 @@ describe('migrations 0000 and 0001', () => {
             postConn.pool.query(
               `UPDATE audit_logs SET action = 'tampered' WHERE id = $1`,
               [auditId],
+            ),
+          '55000',
+        );
+      } finally {
+        await postConn.close();
+      }
+    });
+  });
+
+  it('upgrades a database from 0001 to 0002 preserving existing sales rows and enforcing payload hash immutability', async () => {
+    await withTempDatabase('pos_test_upgrade_0002', async (tempUrl) => {
+      const conn = createDb(tempUrl);
+      let saleId: string;
+      try {
+        await applyBaselineMigrations(conn.pool, [
+          '0000_huge_midnight',
+          '0001_eminent_medusa',
+        ]);
+
+        const storeRes = await conn.pool.query<{ id: string }>(
+          `INSERT INTO stores (name_ar) VALUES ('متجر مبيعات') RETURNING id`,
+        );
+        const storeId = storeRes.rows[0]!.id;
+
+        const userRes = await conn.pool.query<{ id: string }>(
+          `INSERT INTO users (store_id, username, full_name, role, password_hash)
+           VALUES ($1, 'cashier_old', 'Legacy Cashier', 'cashier', 'hash') RETURNING id`,
+          [storeId],
+        );
+        const cashierId = userRes.rows[0]!.id;
+
+        const shiftRes = await conn.pool.query<{ id: string }>(
+          `INSERT INTO shifts (store_id, cashier_id, status, opening_cash_piastres)
+           VALUES ($1, $2, 'open', 0) RETURNING id`,
+          [storeId, cashierId],
+        );
+        const shiftId = shiftRes.rows[0]!.id;
+
+        const saleRes = await conn.pool.query<{ id: string }>(
+          `INSERT INTO sales (
+             store_id, shift_id, cashier_id, invoice_number, idempotency_key,
+             status, payment_method, subtotal_piastres, total_piastres,
+             paid_piastres, total_cost_piastres, gross_profit_piastres
+           ) VALUES ($1, $2, $3, 1, 'legacy-sale-1', 'completed', 'cash', 1500, 1500, 1500, 1000, 500)
+           RETURNING id`,
+          [storeId, shiftId, cashierId],
+        );
+        saleId = saleRes.rows[0]!.id;
+      } finally {
+        await conn.close();
+      }
+
+      // Run Drizzle migrator — must skip 0000 & 0001 and apply ONLY 0002
+      await runMigrations(tempUrl);
+
+      const postConn = createDb(tempUrl);
+      try {
+        const migRows = await postConn.pool.query<{ count: string }>(
+          `SELECT count(*)::text AS count FROM "drizzle"."__drizzle_migrations"`,
+        );
+        expect(migRows.rows[0]?.count).toBe('3');
+
+        await assertSalesIdempotencyPayloadHashColumn(postConn.pool);
+
+        const saleCheck = await postConn.pool.query<{
+          invoice_number: string;
+          idempotency_payload_hash: string | null;
+        }>(
+          `SELECT invoice_number::text, idempotency_payload_hash FROM sales WHERE id = $1`,
+          [saleId],
+        );
+        expect(saleCheck.rows[0]).toEqual({
+          invoice_number: '1',
+          idempotency_payload_hash: null,
+        });
+
+        await expectPgErrorCode(
+          () =>
+            postConn.pool.query(
+              `UPDATE sales SET idempotency_payload_hash = 'tampered' WHERE id = $1`,
+              [saleId],
             ),
           '55000',
         );

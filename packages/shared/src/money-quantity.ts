@@ -147,3 +147,25 @@ export function calculateWeightedAverageCostPiastres(
   const denominator = oldQtyMilli + recvQtyMilli;
   return (numerator * 2n + denominator) / (2n * denominator);
 }
+
+/**
+ * Derives exact integer milli-units from a total price label and per-unit price
+ * using half-up rounding, clamped to at least `1n` so positive-price labels
+ * always yield a strictly positive DB quantity (`> 0`).
+ */
+export function deriveQuantityMilliFromPricePiastres(
+  totalPricePiastres: bigint,
+  unitPricePiastres: bigint,
+): bigint {
+  if (typeof totalPricePiastres !== 'bigint' || totalPricePiastres <= 0n) {
+    throw new RangeError('totalPricePiastres must be positive.');
+  }
+  if (typeof unitPricePiastres !== 'bigint' || unitPricePiastres <= 0n) {
+    throw new RangeError('unitPricePiastres must be positive.');
+  }
+
+  const raw =
+    (totalPricePiastres * 1000n * 2n + unitPricePiastres) /
+    (2n * unitPricePiastres);
+  return raw > 0n ? raw : 1n;
+}
