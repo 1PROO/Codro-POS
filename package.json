@@ -8,7 +8,8 @@
     "format": "prettier --write .",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r --workspace-concurrency=1 test",
-    "verify": "pnpm lint && pnpm typecheck && pnpm test",
+    "test:e2e": "playwright test",
+    "verify": "pnpm lint && pnpm typecheck && pnpm test && pnpm test:e2e",
     "db:generate": "pnpm --filter @codro/db db:generate",
     "db:migrate": "pnpm --filter @codro/db db:migrate",
     "db:seed": "pnpm --filter @codro/db db:seed",
@@ -18,6 +19,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.65.2",
     "eslint": "^10.16.0",
     "eslint-config-prettier": "^10.1.9",
     "eslint-plugin-react-hooks": "^7.1.1",
