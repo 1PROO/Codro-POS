@@ -14,7 +14,12 @@ import {
   type RoutePolicy,
 } from './middleware/rbac.ts';
 import { registerAuthRoutes } from './routes/auth.ts';
+import { registerCategoryRoutes } from './routes/categories.ts';
 import { registerProbeRoutes } from './routes/probes.ts';
+import { registerProductRoutes } from './routes/products.ts';
+import { registerScaleConfigRoutes } from './routes/scale-configs.ts';
+import { registerStockRoutes } from './routes/stock.ts';
+import { registerStoreRoutes } from './routes/store.ts';
 import { registerUserRoutes } from './routes/users.ts';
 import type { AppEnv } from './types.ts';
 
@@ -58,6 +63,11 @@ export function createApp(options: CreateAppOptions): {
 
   registerAuthRoutes(app, { ...deps, rateLimiter });
   registerUserRoutes(app, deps);
+  registerStoreRoutes(app, deps);
+  registerCategoryRoutes(app, deps);
+  registerProductRoutes(app, deps);
+  registerScaleConfigRoutes(app, deps);
+  registerStockRoutes(app, deps);
 
   if (areProbesEnabled(env.NODE_ENV)) {
     registerProbeRoutes(app, deps);

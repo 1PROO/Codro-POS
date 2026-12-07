@@ -3,37 +3,40 @@
 Rewritten by the agent at the end of every feature. The next agent session starts by reading this file.
 
 ## Project state
-- Current phase: Phase 2 complete (Full Database Schema + Migrations + Seed + Shared Money/Quantity Functions)
-- Last completed feature: Root `.env` loader fix, pure `bigint` money/quantity helpers, full Phase 2 Drizzle schema + migration `0001`, append-only/immutability triggers, `initializeStore`, `getCurrentPrice`, and idempotent dev seed (`pnpm db:seed`)
-- Branch: `feat/phase-2-schema` (5 local commits ahead of `main`; NOT pushed, awaiting user manual tests, PR, and CI merge to `main`)
-- `pnpm verify` status: PASS (lint + typecheck + 79 Vitest tests across 18 files in `@codro/shared`, `@codro/db`, `@codro/api`, `@codro/web`)
+- Current phase: Phase 3 complete (Products, Weighted Items & Stock Receiving)
+- Last completed feature: Catalog CRUD (`categories`, `products`, `product_barcodes`), configuration-driven `scale_barcode_configs` with EAN-13 presets & sample-label inference, CSV bulk import, row-locked weighted-average cost stock receiving (`POST /api/stock/receive`), Arabic RTL UI, API-UI contract alignment, Playwright E2E infrastructure + Phase 1 & Phase 3 E2E specs, and `push: [main]` CI trigger.
+- Branch: `feat/phase-3-products` (PR ready for CI & squash-merge to `main`)
+- `pnpm verify` status: PASS (lint + typecheck + 135 Vitest tests across 26 files + 8 Playwright E2E tests in real Chromium against PostgreSQL)
 
 ## What was done
-- **Root `.env` fix (`packages/db`, `apps/api`):** Added `findRepoRoot`, `loadRootEnv`, `requireDatabaseUrl` (`packages/db/src/env-loader.ts`) walking up to `pnpm-workspace.yaml` so `pnpm bootstrap:owner`, `pnpm db:migrate`, `pnpm db:seed`, `drizzle-kit`, and `apps/api` always load the single root `.env` and fail with a clear path hint if missing.
-- **Shared pure helpers (`packages/shared`):** Added `domain.ts` (feature keys/defaults, sold-by/unit, scale, movement, sequence, shift, sale, payment enums) and `money-quantity.ts` (`parseQuantityToMilli`, `formatMilli`, `calculateLineTotalPiastres` half-up `bigint` math, zero floats).
-- **Schema & migration `0001` (`packages/db`):** Kept `0000_huge_midnight.sql` untouched; added `0001_eminent_medusa.sql` for all 14 core tables (`store_settings`, `store_features`, `scale_barcode_configs`, `pos_terminals`, `categories`, `products`, `product_barcodes`, `stock_levels`, `stock_movements`, `store_sequences`, `shifts`, `sales`, `sale_items`, `sale_payments`) with `UNIQUE (store_id, id)` + composite FKs `(store_id, parent_id)` (including upgraded `sessions`/`audit_logs` user FKs), `NUMERIC` 3-decimal `CHECK`s, `BIGINT` (`mode: 'bigint'`) money/sequences, partial unique indexes, B-tree `(store_id, barcode)` index, and `BEFORE UPDATE OR DELETE` append-only triggers on `audit_logs`, `stock_movements`, `sale_items`, `sale_payments` plus `sales` column-immutability trigger.
-- **Store init, pricing & dev seed (`packages/db`, `apps/api`):** Added `initializeStore(db, storeId)` (wired into `bootstrap-owner.ts`), `getCurrentPrice(productId, storeId, db)` (throws `ProductNotFoundError`, omits cost), and `pnpm db:seed` (`seed.ts`, `seed-data.ts`, `run-seed.ts`: 6 categories, 40 products [34 unit, 6 weight kg, 4 unpublished], 43 barcodes incl. pack barcodes, `stock_levels` + initial `stock_movements`, 1 DEMO prefix-`20` scale config; refuses `NODE_ENV=production` or non-`_dev`/`_test` DBs).
+- **Shared contracts & pure helpers (`packages/shared`):** Added `catalog.ts` (strict Zod DTOs/requests, `MAX_CSV_BYTES`), `scale-barcode.ts` (`SCALE_BARCODE_PRESETS`, `parseScaleBarcode`, `inferScaleBarcodeConfigFromSample`, EAN-13 check digit), and `money-quantity.ts` (`bigintToSafeInt`, `safeIntToBigInt`, `calculateWeightedAverageCostPiastres`).
+- **API routes & middleware (`apps/api`):** Added `requireFeature` (`403 FEATURE_DISABLED`) & `DELETE` policy support in `middleware/rbac.ts`; implemented `routes/store.ts`, `routes/categories.ts`, `routes/products.ts` (role-based DTOs stripping `costPricePiastres` for `cashier`, `getCurrentPrice` lookup), `routes/scale-configs.ts` (gated by `weighted_items`), `lib/csv-import.ts` (RFC-4180 parser + savepoint isolation), and `routes/stock.ts` (`stock_levels` -> `products` `FOR UPDATE` row-locked weighted-average cost update + `stock_movements` + `audit_logs`).
+- **Web UI (`apps/web`):** Added `scanner.ts` (keyboard-wedge input + Enter), Arabic RTL pages (`ProductsPage`, `ScaleConfigsPage`, `StockReceivePage`, `StoreSettingsPage`), updated `HomePage.tsx`/`App.tsx`/`lib/api.ts`/`i18n/ar.ts`.
+- **E2E & CI (`e2e/`, `.github/workflows/ci.yml`):** Added Playwright config (`workers: 1`), `e2e/helpers/{auth,db}.ts`, `e2e/phase1-auth.spec.ts` (3 tests), `e2e/phase3-products.spec.ts` (5 tests), and wired `pnpm test:e2e` + `push: [main]` into `ci.yml`.
 
 ## What was tested
-- Automated (`pnpm verify` + `pnpm audit --audit-level=high`):
-  - `@codro/shared`: `auth.test.ts` (5/5), `money-quantity.test.ts` (37/37 — strict parsing, formatting, half-up rounding table, huge `bigint`s).
-  - `@codro/db`: `env-loader.test.ts` (5/5), `schema.test.ts` (3/3), `migrations.test.ts` (2/2 — empty DB + `0000`->`0001` upgrade preserving rows), `constraints.test.ts` (2/2 — every `CHECK` incl. 4-decimal rejection + all 8 partial unique indexes), `triggers-and-fks.test.ts` (2/2 — 18 cross-store composite FKs + append-only/`sales` triggers), `store-init-pricing.test.ts` (2/2), `seed.test.ts` (2/2 — idempotency + prod/non-dev refusal), `barcode-perf.test.ts` (1/1 — 50k products `EXPLAIN` uses `Index Scan`/`Index Only Scan` on `product_barcodes_store_barcode_active_idx`).
-  - `@codro/api` (16/16 across 7 suites) & `@codro/web` (2/2).
-  - `pnpm audit --audit-level=high`: exited 0 (0 HIGH/CRITICAL).
-- Manual (for user before PR merge): fresh `docker compose down -v && up -d`, `db:migrate`, `bootstrap:owner`, `db:seed` x2 idempotency, inspect tables/counts, `EXPLAIN` barcode scan, negative price + `stock_movements` `UPDATE` failure checks, PR + CI green.
+- `pnpm verify` (all green):
+  - `pnpm lint` (`eslint . && prettier --check .`) + `pnpm -r typecheck`: PASS
+  - `@codro/shared`: 4 files, **78/78** tests passed (incl. `money-quantity.test.ts` 54, `scale-barcode.test.ts` 11, `catalog.test.ts` 8, `auth.test.ts` 5).
+  - `@codro/web`: 2 files, **12/12** tests passed (`scanner.test.ts` 5, `App.test.tsx` 7).
+  - `@codro/db`: 8 files, **19/19** tests passed.
+  - `@codro/api`: 12 files, **26/26** tests passed (incl. multi-connection stock-receive concurrency, hand-calculated golden scenario, 24-op seeded stock simulator + recursive cashier leak checks, RBAC matrix, store feature toggles, CSV import, scale configs).
+  - `pnpm test:e2e`: **8/8** Playwright tests passed (`phase1-auth.spec.ts` 3/3, `phase3-products.spec.ts` 5/5).
+- `pnpm audit --audit-level=high`: PASS (0 HIGH/CRITICAL; 1 moderate dev advisory in `drizzle-kit > esbuild`).
+- Independent `codro-reviewer` security audit: 0 CRITICAL, 0 HIGH — verdict **Safe to merge** (incl. approval of `e2e/phase1-auth.spec.ts:28` `nav-users` selector disambiguation).
 
 ## Known issues / open security findings
-- **MEDIUM (carried from Phase 1):** `LoginRateLimiter` stores buckets in API process memory (assumes single Main Store PC process).
-- **LOW (dev dependency audit):** 1 moderate advisory in `drizzle-kit > @esbuild-kit/* > esbuild <=0.24.2` (dev CLI only; `pnpm audit --audit-level=high` exits 0).
-- **Production DB hardening note (for Phase 10 installer):** The production app PostgreSQL role must NOT have `TRUNCATE` privilege so row-level append-only triggers cannot be bypassed.
-- Open Phase 3/8 questions in `docs/open-questions.md` (#3/#4 scale model + sample label, #5 credit sales rules) remain deferred.
+- **MEDIUM (`weighted_items` edge cases):** `PATCH /api/products/:id` gates only when `patch.soldBy === 'weight'` (pre-existing weighted item updates omitting `soldBy` pass when disabled); `GET /api/products/lookup/:barcode` returns `200`/`404` instead of `403 FEATURE_DISABLED` on weighted/scale barcodes when disabled; `GET /api/scale-configs/presets` is ungated static metadata.
+- **MEDIUM (DoS bounds):** `parseJsonBody` buffers JSON before Hono `bodyLimit` middleware (`ProductsPage` reads `file.text()` before checking size); CSV import has no `MAX_CSV_ROWS` cap within `2MB` `MAX_CSV_BYTES`.
+- **LOW:** `GET /api/products` has no `q` max length or SQL `LIMIT` and reads `row.sellingPricePiastres` directly instead of `getCurrentPrice` (`products.ts:261,1080`); `receiveStockResponseSchema.quantity` rejects negative post-receive stock string; `images` URLs allow arbitrary strings (`public_catalog` later) & CSV lacks formula prefix check; `LoginRateLimiter` in-memory per process.
+- **Hardware note:** Scale-barcode parser is **NOT validated on a real physical scale** (configuration-driven presets + sample-label inference only).
 
 ## Decisions taken
-- Used `NUMERIC` (no scale typmod) + `CHECK (col = round(col, 3) AND abs(col) < 1000000000)` so Postgres rejects 4-decimal quantities instead of silently rounding; code/tests compare via `parseQuantityToMilli`/`formatMilli` (`docs/data-model.md`).
-- Used Drizzle `bigint(..., { mode: 'bigint' })` with `.default(sql\`0\`)` (so `drizzle-kit` snapshot JSON serializes cleanly) and `getCurrentPrice` returning `bigint`; **Phase 3 API rule:** convert `bigint` to JSON via ONE checked helper throwing if `> Number.MAX_SAFE_INTEGER` (exact JSON money format decided in Phase 3).
-- Upgraded `sessions` and `audit_logs` user FKs to composite `(store_id, user_id)` in `0001` and added `BEFORE UPDATE OR DELETE` triggers on `audit_logs`, `stock_movements`, `sale_items`, `sale_payments`, and `sales`.
+- Keep Playwright `workers: 1` (`fullyParallel: false`) against shared `pos_test` DB until/unless per-worker DBs/ports exist.
+- `POST /api/stock/receive` updates `products.cost_price_piastres` via weighted-average cost (`bigint` half-up; `recv_cost` when `old_qty <= 0`) under `stock_levels` -> `products` row locks when `unitCostPiastres` is provided.
+- Money at JSON boundary uses checked `bigintToSafeInt`; quantities remain strict 3-decimal strings.
 
 ## Next step (ONE feature only)
-- **Phase 3: Products, Weighted Items & Stock Receiving** on a NEW branch `feat/phase-3-products` (after Phase 2 PR is manually tested and merged to `main`).
-- Scope: CRUD/search for `categories`, `products` (Arabic/English/slug/SKU/`is_published`, `sold_by`/`unit_type`, cost & selling price in integer piastres, `getCurrentPrice` reuse), `product_barcodes` (`pack_quantity`), `scale_barcode_configs` (behind `weighted_items` toggle -> `403 FEATURE_DISABLED` when off), CSV bulk import with strict Zod validation, and stock-in receiving (`stock_levels` + `stock_movements` inside DB transaction with `FOR UPDATE` + `audit_logs`).
-- Key rules: enforce server-side RBAC (`owner`/`manager` only for mutations and cost prices; never expose `cost_price_piastres` to `cashier`), reject unknown Zod fields, use ONE checked `bigint`-to-JSON helper at the API boundary, and add Arabic RTL UI using `apps/web/src/i18n/ar.ts`.
+- **Phase 4: Sale Flow (Most Critical)** on a new branch `feat/phase-4-sale-flow` from updated `main`.
+- **Scope:** Additive migration `0002` (`sales.idempotency_payload_hash TEXT NULL`), shared contracts in `packages/shared/src/sales.ts`, minimal `POST /api/shifts/open` + `GET /api/shifts/current`, atomic `createSale` (`pg_advisory_xact_lock` -> payload-hash `409 IDEMPOTENCY_CONFLICT` vs replay -> `getCurrentPrice` + exact printed scale price -> `stock_levels` `ORDER BY product_id ASC FOR UPDATE` -> `store_sequences` `FOR UPDATE` -> `sales`/`sale_items`/`sale_payments`/`stock_movements`), POS checkout UI (`/pos`), deterministic Store Day Simulator (small in CI + large `pnpm test:sim:large` + golden scenario + independent SQL/TS oracle), E2E tests, and **20x concurrency gate**.
+- **Critical rules (`AGENTS.md` + `docs/data-model.md`):** integer piastres, `calculateLineTotalPiastres`, zero cost/profit in cashier DTOs, server-side RBAC + IDOR (`cashier` own sales only), `weighted_items` server check (`403 FEATURE_DISABLED`), and full request/response schema contracts exported in Wave 1 before parallel Wave 2 streams start.

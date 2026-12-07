@@ -4,11 +4,12 @@ import {
   gt,
   isNull,
   sessions,
+  storeFeatures,
   stores,
   users,
   type Database,
 } from '@codro/db';
-import type { UserRole } from '@codro/shared';
+import type { StoreFeatureKey, UserRole } from '@codro/shared';
 import type { Context, Hono, MiddlewareHandler } from 'hono';
 import { matchedRoutes } from 'hono/route';
 import type { AppConfigEnv } from '../config/env.ts';
@@ -34,6 +35,116 @@ export const CORE_ROUTE_POLICIES: Readonly<Record<string, RoutePolicy>> = {
   'GET /api/users': { access: 'authenticated', roles: ['owner'] },
   'POST /api/users': { access: 'authenticated', roles: ['owner'] },
   'PATCH /api/users/:id': { access: 'authenticated', roles: ['owner'] },
+
+  // Phase 3: Store Features & Settings
+  'GET /api/store/features': {
+    access: 'authenticated',
+    roles: ['owner', 'manager', 'cashier'],
+  },
+  'PATCH /api/store/features/:key': {
+    access: 'authenticated',
+    roles: ['owner'],
+  },
+  'GET /api/store/settings': {
+    access: 'authenticated',
+    roles: ['owner', 'manager', 'cashier'],
+  },
+  'PATCH /api/store/settings': {
+    access: 'authenticated',
+    roles: ['owner'],
+  },
+
+  // Phase 3: Categories
+  'GET /api/categories': {
+    access: 'authenticated',
+    roles: ['owner', 'manager', 'cashier'],
+  },
+  'POST /api/categories': {
+    access: 'authenticated',
+    roles: ['owner', 'manager'],
+  },
+  'PATCH /api/categories/:id': {
+    access: 'authenticated',
+    roles: ['owner', 'manager'],
+  },
+  'DELETE /api/categories/:id': {
+    access: 'authenticated',
+    roles: ['owner', 'manager'],
+  },
+
+  // Phase 3: Products, Barcodes & CSV Import
+  'GET /api/products': {
+    access: 'authenticated',
+    roles: ['owner', 'manager', 'cashier'],
+  },
+  'GET /api/products/lookup/:barcode': {
+    access: 'authenticated',
+    roles: ['owner', 'manager', 'cashier'],
+  },
+  'POST /api/products/import-csv': {
+    access: 'authenticated',
+    roles: ['owner', 'manager'],
+  },
+  'GET /api/products/:id': {
+    access: 'authenticated',
+    roles: ['owner', 'manager', 'cashier'],
+  },
+  'POST /api/products': {
+    access: 'authenticated',
+    roles: ['owner', 'manager'],
+  },
+  'PATCH /api/products/:id': {
+    access: 'authenticated',
+    roles: ['owner', 'manager'],
+  },
+  'DELETE /api/products/:id': {
+    access: 'authenticated',
+    roles: ['owner', 'manager'],
+  },
+  'POST /api/products/:id/barcodes': {
+    access: 'authenticated',
+    roles: ['owner', 'manager'],
+  },
+  'DELETE /api/products/:id/barcodes/:barcodeId': {
+    access: 'authenticated',
+    roles: ['owner', 'manager'],
+  },
+
+  // Phase 3: Scale Configs
+  'GET /api/scale-configs/presets': {
+    access: 'authenticated',
+    roles: ['owner', 'manager', 'cashier'],
+  },
+  'GET /api/scale-configs': {
+    access: 'authenticated',
+    roles: ['owner', 'manager', 'cashier'],
+  },
+  'POST /api/scale-configs/infer': {
+    access: 'authenticated',
+    roles: ['owner', 'manager'],
+  },
+  'POST /api/scale-configs': {
+    access: 'authenticated',
+    roles: ['owner', 'manager'],
+  },
+  'PATCH /api/scale-configs/:id': {
+    access: 'authenticated',
+    roles: ['owner', 'manager'],
+  },
+  'DELETE /api/scale-configs/:id': {
+    access: 'authenticated',
+    roles: ['owner', 'manager'],
+  },
+
+  // Phase 3: Stock Receiving & Movements
+  'POST /api/stock/receive': {
+    access: 'authenticated',
+    roles: ['owner', 'manager'],
+  },
+  'GET /api/stock/movements': {
+    access: 'authenticated',
+    roles: ['owner', 'manager'],
+  },
 };
 
 export const PROBE_ROUTE_POLICIES: Readonly<Record<string, RoutePolicy>> = {
@@ -221,15 +332,88 @@ export function createPolicyEnforcer(
   };
 }
 
+/**
+ * Enforces a per-store feature toggle on the server.
+ * Must run after `createPolicyEnforcer` so `c.get('auth')` is populated.
+ */
+export function requireFeature(
+  db: Database,
+  featureKey: StoreFeatureKey,
+): MiddlewareHandler<AppEnv> {
+  return async (c, next) => {
+    const auth = c.get('auth');
+    if (!auth) {
+      return jsonError(c, 401, 'UNAUTHORIZED', 'Authentication required');
+    }
+
+    const rows = await db
+      .select({ enabled: storeFeatures.enabled })
+      .from(storeFeatures)
+      .where(
+        and(
+          eq(storeFeatures.storeId, auth.storeId),
+          eq(storeFeatures.featureKey, featureKey),
+        ),
+      )
+      .limit(1);
+
+    if (!rows[0]?.enabled) {
+      return jsonError(
+        c,
+        403,
+        'FEATURE_DISABLED',
+        `Feature "${featureKey}" is disabled for this store`,
+      );
+    }
+
+    await next();
+  };
+}
+
 export function registerPolicyRoute(
   app: Hono<AppEnv>,
   deps: PolicyDeps,
-  method: 'GET' | 'POST' | 'PATCH',
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
   path: string,
   policy: RoutePolicy,
   handler: (c: Context<AppEnv>) => Response | Promise<Response>,
+): void;
+export function registerPolicyRoute(
+  app: Hono<AppEnv>,
+  deps: PolicyDeps,
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+  path: string,
+  policy: RoutePolicy,
+  middleware: MiddlewareHandler<AppEnv>,
+  handler: (c: Context<AppEnv>) => Response | Promise<Response>,
+): void;
+export function registerPolicyRoute(
+  app: Hono<AppEnv>,
+  deps: PolicyDeps,
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+  path: string,
+  policy: RoutePolicy,
+  first:
+    | MiddlewareHandler<AppEnv>
+    | ((c: Context<AppEnv>) => Response | Promise<Response>),
+  second?: (c: Context<AppEnv>) => Response | Promise<Response>,
 ): void {
   const key = `${method} ${path}`;
   deps.registeredPolicies.set(key, policy);
-  app.on(method, path, createPolicyEnforcer(deps, policy), handler);
+  if (second) {
+    app.on(
+      method,
+      path,
+      createPolicyEnforcer(deps, policy),
+      first as MiddlewareHandler<AppEnv>,
+      second,
+    );
+  } else {
+    app.on(
+      method,
+      path,
+      createPolicyEnforcer(deps, policy),
+      first as (c: Context<AppEnv>) => Response | Promise<Response>,
+    );
+  }
 }

@@ -7,3 +7,6 @@ build/
 .next/
 *.log
 .DS_Store
+playwright-report/
+test-results/
+blob-report/
