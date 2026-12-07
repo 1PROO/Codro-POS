@@ -1,0 +1,22 @@
+services:
+  postgres:
+    image: postgres:16
+    container_name: codro-pos-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: pos
+      POSTGRES_PASSWORD: pos
+      POSTGRES_DB: pos_dev
+    ports:
+      - '5432:5432'
+    volumes:
+      - codro_pgdata:/var/lib/postgresql/data
+      - ./docker/postgres/init-test-db.sql:/docker-entrypoint-initdb.d/01-create-test-db.sql:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U pos -d pos_dev']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  codro_pgdata:

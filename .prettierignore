@@ -1,0 +1,9 @@
+dist
+build
+node_modules
+pnpm-lock.yaml
+packages/db/drizzle
+docs
+skills
+AGENTS.md
+START_HERE.md

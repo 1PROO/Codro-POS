@@ -172,7 +172,8 @@ erDiagram
   - **Index:** `(store_id, sale_id)`.
 
 ### 2.14 `audit_logs`
-- `id (PK)`, `store_id (FK)`, `actor_id (FK users)`, `approver_id (UUID NULL REFERENCES users(id))`, `action (TEXT NOT NULL)`, `entity_type (TEXT NOT NULL)`, `entity_id (UUID NOT NULL)`, `metadata (JSONB NOT NULL DEFAULT '{}')`, `ip_address (TEXT NULL)`, `created_at`.
+- `id (PK)`, `store_id (FK)`, `actor_id (UUID NULL REFERENCES users(id))`, `approver_id (UUID NULL REFERENCES users(id))`, `action (TEXT NOT NULL)`, `entity_type (TEXT NOT NULL)`, `entity_id (UUID NOT NULL)`, `metadata (JSONB NOT NULL DEFAULT '{}')`, `ip_address (TEXT NULL)`, `created_at`.
+  - *(Note: `actor_id` is nullable so unauthenticated events such as failed logins for unknown usernames can still be audited.)*
 - **Indexes:** `(store_id, created_at DESC)`, `(store_id, entity_type, entity_id)`.
 
 ---
