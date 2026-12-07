@@ -4,13 +4,28 @@ import { ar } from './i18n/ar.ts';
 import { fetchMe, logout } from './lib/api.ts';
 import { HomePage } from './pages/HomePage.tsx';
 import { LoginPage } from './pages/LoginPage.tsx';
+import { ProductsPage } from './pages/ProductsPage.tsx';
+import { ScaleConfigsPage } from './pages/ScaleConfigsPage.tsx';
+import { StockReceivePage } from './pages/StockReceivePage.tsx';
+import { StoreSettingsPage } from './pages/StoreSettingsPage.tsx';
 import { UsersPage } from './pages/UsersPage.tsx';
 
-type RoutePath = '/' | '/login' | '/users';
+export type RoutePath =
+  | '/'
+  | '/login'
+  | '/users'
+  | '/products'
+  | '/scale-configs'
+  | '/stock'
+  | '/settings';
 
 function normalizePath(pathname: string): RoutePath {
   if (pathname === '/users') return '/users';
   if (pathname === '/login') return '/login';
+  if (pathname === '/products') return '/products';
+  if (pathname === '/scale-configs') return '/scale-configs';
+  if (pathname === '/stock') return '/stock';
+  if (pathname === '/settings') return '/settings';
   return '/';
 }
 
@@ -88,7 +103,7 @@ export function App() {
       <LoginPage
         onSuccess={(nextSession) => {
           setSession(nextSession);
-          navigate(path === '/users' ? '/users' : '/');
+          navigate(path !== '/login' ? path : '/');
         }}
       />
     );
@@ -105,10 +120,54 @@ export function App() {
     );
   }
 
+  if (path === '/products') {
+    return (
+      <ProductsPage
+        session={session}
+        onNavigate={navigate}
+        onLogout={() => void handleLogout()}
+        onUnauthorized={handleUnauthorized}
+      />
+    );
+  }
+
+  if (path === '/scale-configs') {
+    return (
+      <ScaleConfigsPage
+        session={session}
+        onNavigate={navigate}
+        onLogout={() => void handleLogout()}
+        onUnauthorized={handleUnauthorized}
+      />
+    );
+  }
+
+  if (path === '/stock') {
+    return (
+      <StockReceivePage
+        session={session}
+        onNavigate={navigate}
+        onLogout={() => void handleLogout()}
+        onUnauthorized={handleUnauthorized}
+      />
+    );
+  }
+
+  if (path === '/settings') {
+    return (
+      <StoreSettingsPage
+        session={session}
+        onNavigate={navigate}
+        onLogout={() => void handleLogout()}
+        onUnauthorized={handleUnauthorized}
+      />
+    );
+  }
+
   return (
     <HomePage
       session={session}
-      onNavigateUsers={() => navigate('/users')}
+      onNavigate={navigate}
       onLogout={() => void handleLogout()}
     />
   );
