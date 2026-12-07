@@ -114,3 +114,36 @@ export function calculateLineTotalPiastres(
   }
   return (quantityMilli * unitPricePiastres + 500n) / 1000n;
 }
+
+/**
+ * Computes the updated weighted-average unit cost in whole integer piastres
+ * using exact `bigint` half-up rounding (zero floats).
+ *
+ * When `oldQtyMilli <= 0n`, prior on-hand stock is zero or negative, so the
+ * received unit cost becomes the new cost (`recvCostPiastres`).
+ */
+export function calculateWeightedAverageCostPiastres(
+  oldQtyMilli: bigint,
+  oldCostPiastres: bigint,
+  recvQtyMilli: bigint,
+  recvCostPiastres: bigint,
+): bigint {
+  if (oldCostPiastres < 0n) {
+    throw new RangeError('oldCostPiastres must be non-negative.');
+  }
+  if (recvQtyMilli <= 0n) {
+    throw new RangeError('recvQtyMilli must be positive.');
+  }
+  if (recvCostPiastres < 0n) {
+    throw new RangeError('recvCostPiastres must be non-negative.');
+  }
+
+  if (oldQtyMilli <= 0n) {
+    return recvCostPiastres;
+  }
+
+  const numerator =
+    oldQtyMilli * oldCostPiastres + recvQtyMilli * recvCostPiastres;
+  const denominator = oldQtyMilli + recvQtyMilli;
+  return (numerator * 2n + denominator) / (2n * denominator);
+}

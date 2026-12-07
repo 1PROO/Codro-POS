@@ -10,6 +10,7 @@ import {
 } from '@codro/db';
 import {
   bigintToSafeInt,
+  calculateWeightedAverageCostPiastres,
   formatMilli,
   parseQuantityToMilli,
   receiveStockRequestSchema,
@@ -78,6 +79,72 @@ export function registerStockRoutes(app: Hono<AppEnv>, deps: PolicyDeps): void {
       );
 
       const result = await deps.db.transaction(async (tx) => {
+        // Deadlock-free lock order: lock stock_levels FIRST, then products SECOND.
+        let [stockRow] = await tx
+          .select({ id: stockLevels.id, quantity: stockLevels.quantity })
+          .from(stockLevels)
+          .where(
+            and(
+              eq(stockLevels.storeId, auth.storeId),
+              eq(stockLevels.productId, body.productId),
+            ),
+          )
+          .for('update')
+          .limit(1);
+
+        if (!stockRow) {
+          const [existingProduct] = await tx
+            .select({ id: products.id })
+            .from(products)
+            .where(
+              and(
+                eq(products.storeId, auth.storeId),
+                eq(products.id, body.productId),
+                isNull(products.deletedAt),
+              ),
+            )
+            .limit(1);
+
+          if (!existingProduct) {
+            return {
+              kind: 'error' as const,
+              response: jsonError(
+                c,
+                404,
+                'PRODUCT_NOT_FOUND',
+                'Product not found',
+              ),
+            };
+          }
+
+          await tx
+            .insert(stockLevels)
+            .values({
+              storeId: auth.storeId,
+              productId: body.productId,
+              quantity: '0.000',
+            })
+            .onConflictDoNothing({
+              target: [stockLevels.storeId, stockLevels.productId],
+            });
+
+          [stockRow] = await tx
+            .select({ id: stockLevels.id, quantity: stockLevels.quantity })
+            .from(stockLevels)
+            .where(
+              and(
+                eq(stockLevels.storeId, auth.storeId),
+                eq(stockLevels.productId, body.productId),
+              ),
+            )
+            .for('update')
+            .limit(1);
+        }
+
+        if (!stockRow) {
+          throw new Error('Failed to lock stock_levels row');
+        }
+
         const [product] = await tx
           .select({
             id: products.id,
@@ -91,6 +158,7 @@ export function registerStockRoutes(app: Hono<AppEnv>, deps: PolicyDeps): void {
               isNull(products.deletedAt),
             ),
           )
+          .for('update')
           .limit(1);
 
         if (!product) {
@@ -103,47 +171,6 @@ export function registerStockRoutes(app: Hono<AppEnv>, deps: PolicyDeps): void {
               'Product not found',
             ),
           };
-        }
-
-        let [stockRow] = await tx
-          .select({ id: stockLevels.id, quantity: stockLevels.quantity })
-          .from(stockLevels)
-          .where(
-            and(
-              eq(stockLevels.storeId, auth.storeId),
-              eq(stockLevels.productId, product.id),
-            ),
-          )
-          .for('update')
-          .limit(1);
-
-        if (!stockRow) {
-          await tx
-            .insert(stockLevels)
-            .values({
-              storeId: auth.storeId,
-              productId: product.id,
-              quantity: '0.000',
-            })
-            .onConflictDoNothing({
-              target: [stockLevels.storeId, stockLevels.productId],
-            });
-
-          [stockRow] = await tx
-            .select({ id: stockLevels.id, quantity: stockLevels.quantity })
-            .from(stockLevels)
-            .where(
-              and(
-                eq(stockLevels.storeId, auth.storeId),
-                eq(stockLevels.productId, product.id),
-              ),
-            )
-            .for('update')
-            .limit(1);
-        }
-
-        if (!stockRow) {
-          throw new Error('Failed to lock stock_levels row');
         }
 
         const beforeMilli = parseSignedQuantityToMilli(stockRow.quantity);
@@ -162,19 +189,44 @@ export function registerStockRoutes(app: Hono<AppEnv>, deps: PolicyDeps): void {
           };
         }
 
+        const now = new Date();
         const beforeStr = formatMilli(beforeMilli);
         const deltaStr = formatMilli(deltaMilli);
         const afterStr = formatMilli(afterMilli);
-        const unitCostPiastres =
-          body.unitCostPiastres !== undefined
-            ? BigInt(body.unitCostPiastres)
-            : product.costPricePiastres;
+
+        const previousCostPricePiastres = product.costPricePiastres;
+        let newCostPricePiastres = product.costPricePiastres;
+        let movementUnitCost = product.costPricePiastres;
+
+        if (body.unitCostPiastres !== undefined) {
+          const recvUnitCost = BigInt(body.unitCostPiastres);
+          newCostPricePiastres = calculateWeightedAverageCostPiastres(
+            beforeMilli,
+            previousCostPricePiastres,
+            deltaMilli,
+            recvUnitCost,
+          );
+          movementUnitCost = recvUnitCost;
+
+          await tx
+            .update(products)
+            .set({
+              costPricePiastres: newCostPricePiastres,
+              updatedAt: now,
+            })
+            .where(
+              and(
+                eq(products.storeId, auth.storeId),
+                eq(products.id, product.id),
+              ),
+            );
+        }
 
         await tx
           .update(stockLevels)
           .set({
             quantity: afterStr,
-            updatedAt: new Date(),
+            updatedAt: now,
           })
           .where(
             and(
@@ -192,7 +244,7 @@ export function registerStockRoutes(app: Hono<AppEnv>, deps: PolicyDeps): void {
             quantityDelta: deltaStr,
             quantityBefore: beforeStr,
             quantityAfter: afterStr,
-            unitCostPiastres,
+            unitCostPiastres: movementUnitCost,
             referenceType: 'stock_receive',
             referenceId: product.id,
             reason: body.reason ?? body.reference ?? null,
@@ -203,6 +255,9 @@ export function registerStockRoutes(app: Hono<AppEnv>, deps: PolicyDeps): void {
         if (!movement) {
           throw new Error('Stock movement insert returned no row');
         }
+
+        const previousCostSafe = bigintToSafeInt(previousCostPricePiastres);
+        const newCostSafe = bigintToSafeInt(newCostPricePiastres);
 
         await writeAuditLog(tx, {
           storeId: auth.storeId,
@@ -215,7 +270,9 @@ export function registerStockRoutes(app: Hono<AppEnv>, deps: PolicyDeps): void {
             quantityDelta: deltaStr,
             quantityBefore: beforeStr,
             quantityAfter: afterStr,
-            unitCostPiastres: bigintToSafeInt(unitCostPiastres),
+            unitCostPiastres: bigintToSafeInt(movementUnitCost),
+            previousCostPricePiastres: previousCostSafe,
+            newCostPricePiastres: newCostSafe,
             reference: body.reference ?? null,
             reason: body.reason ?? null,
           },
@@ -227,6 +284,8 @@ export function registerStockRoutes(app: Hono<AppEnv>, deps: PolicyDeps): void {
           payload: {
             productId: product.id,
             quantity: afterStr,
+            previousCostPricePiastres: previousCostSafe,
+            newCostPricePiastres: newCostSafe,
             movement: toStockMovementDto(movement),
           } satisfies ReceiveStockResponse,
         };

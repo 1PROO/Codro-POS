@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   bigintToSafeInt,
   calculateLineTotalPiastres,
+  calculateWeightedAverageCostPiastres,
   formatMilli,
   parseQuantityToMilli,
   positiveQuantityStringSchema,
@@ -174,5 +175,98 @@ describe('quantityStringSchema and positiveQuantityStringSchema', () => {
     expect(quantityStringSchema.safeParse('').success).toBe(false);
     expect(positiveQuantityStringSchema.safeParse('0').success).toBe(false);
     expect(positiveQuantityStringSchema.safeParse('0.000').success).toBe(false);
+  });
+});
+
+describe('calculateWeightedAverageCostPiastres', () => {
+  it('sets cost to recvCostPiastres when oldQtyMilli is zero or negative', () => {
+    expect(calculateWeightedAverageCostPiastres(0n, 2800n, 5000n, 3100n)).toBe(
+      3100n,
+    );
+    expect(calculateWeightedAverageCostPiastres(0n, 0n, 1000n, 0n)).toBe(0n);
+    expect(calculateWeightedAverageCostPiastres(-1n, 2800n, 5000n, 3100n)).toBe(
+      3100n,
+    );
+    expect(
+      calculateWeightedAverageCostPiastres(-5000n, 4000n, 3000n, 4600n),
+    ).toBe(4600n);
+  });
+
+  it('rounds exact .5 ties half-up and respects <0.5 down and >0.5 up', () => {
+    // Exact .5 ties -> round up
+    expect(calculateWeightedAverageCostPiastres(1000n, 100n, 1000n, 101n)).toBe(
+      101n,
+    );
+    expect(calculateWeightedAverageCostPiastres(1000n, 101n, 1000n, 100n)).toBe(
+      101n,
+    );
+    expect(calculateWeightedAverageCostPiastres(1000n, 0n, 1000n, 1n)).toBe(1n);
+    expect(calculateWeightedAverageCostPiastres(3000n, 100n, 1000n, 102n)).toBe(
+      101n,
+    );
+
+    // Strictly < 0.5 -> round down
+    expect(calculateWeightedAverageCostPiastres(5000n, 100n, 1000n, 102n)).toBe(
+      100n,
+    );
+    expect(calculateWeightedAverageCostPiastres(1001n, 100n, 1000n, 101n)).toBe(
+      100n,
+    );
+
+    // Strictly > 0.5 -> round up
+    expect(calculateWeightedAverageCostPiastres(1000n, 100n, 1001n, 101n)).toBe(
+      101n,
+    );
+    expect(
+      calculateWeightedAverageCostPiastres(5000n, 2800n, 15500n, 2900n),
+    ).toBe(2876n);
+  });
+
+  it('handles fractional kg quantities, zero costs, and huge bigints without floats', () => {
+    // 335*24000 + 1250*26000 = 40540000 / 1585 = 25577 + 455/1585 (< 0.5)
+    expect(
+      calculateWeightedAverageCostPiastres(335n, 24000n, 1250n, 26000n),
+    ).toBe(25577n);
+    // 335*12500 + 1250*14000 = 21687500 / 1585 = 13682 + 1530/1585 (> 0.5)
+    expect(
+      calculateWeightedAverageCostPiastres(335n, 12500n, 1250n, 14000n),
+    ).toBe(13683n);
+    expect(calculateWeightedAverageCostPiastres(1000n, 0n, 1000n, 0n)).toBe(0n);
+
+    // Beyond Number.MAX_SAFE_INTEGER precision: float64 would corrupt low bits
+    expect(
+      calculateWeightedAverageCostPiastres(
+        999_999_999_999n,
+        10_000_000_000n,
+        999_999_999_999n,
+        10_000_000_001n,
+      ),
+    ).toBe(10_000_000_001n);
+    expect(
+      calculateWeightedAverageCostPiastres(
+        999_999_999_999n,
+        9_007_199_254_740_993n,
+        999_999_999_999n,
+        9_007_199_254_740_995n,
+      ),
+    ).toBe(9_007_199_254_740_994n);
+  });
+
+  it('throws RangeError for non-positive recvQtyMilli or negative costs', () => {
+    expect(() =>
+      calculateWeightedAverageCostPiastres(1000n, 100n, 0n, 100n),
+    ).toThrow(RangeError);
+    expect(() =>
+      calculateWeightedAverageCostPiastres(1000n, 100n, -1n, 100n),
+    ).toThrow(RangeError);
+    expect(() =>
+      calculateWeightedAverageCostPiastres(1000n, -1n, 1000n, 100n),
+    ).toThrow(RangeError);
+    expect(() =>
+      calculateWeightedAverageCostPiastres(1000n, 100n, 1000n, -1n),
+    ).toThrow(RangeError);
+    expect(() =>
+      calculateWeightedAverageCostPiastres(0n, -1n, 1000n, 100n),
+    ).toThrow(RangeError);
   });
 });

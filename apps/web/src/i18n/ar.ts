@@ -345,6 +345,8 @@ export const ar = {
     scanBtn: 'بحث بالباركود',
     matchedBanner: 'تم تحديد الصنف:',
     currentStockLabel: 'الرصيد الحالي:',
+    currentCostLabel: 'التكلفة الحالية:',
+    updatedCostLabel: 'التكلفة المرجحة المحدثة:',
     receiveFormTitle: 'تسجيل وارد مخزون جديد',
     productLabel: 'المنتج',
     selectProductPlaceholder: 'اختر منتجاً...',
