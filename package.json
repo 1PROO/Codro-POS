@@ -11,6 +11,7 @@
     "verify": "pnpm lint && pnpm typecheck && pnpm test",
     "db:generate": "pnpm --filter @codro/db db:generate",
     "db:migrate": "pnpm --filter @codro/db db:migrate",
+    "db:seed": "pnpm --filter @codro/db db:seed",
     "bootstrap:owner": "pnpm --filter @codro/api bootstrap:owner",
     "dev:api": "pnpm --filter @codro/api dev",
     "dev:web": "pnpm --filter @codro/web dev"
