@@ -145,6 +145,28 @@ export const CORE_ROUTE_POLICIES: Readonly<Record<string, RoutePolicy>> = {
     access: 'authenticated',
     roles: ['owner', 'manager'],
   },
+
+  // Phase 4: Shifts & Sales
+  'POST /api/shifts/open': {
+    access: 'authenticated',
+    roles: ['owner', 'manager', 'cashier'],
+  },
+  'GET /api/shifts/current': {
+    access: 'authenticated',
+    roles: ['owner', 'manager', 'cashier'],
+  },
+  'POST /api/sales': {
+    access: 'authenticated',
+    roles: ['owner', 'manager', 'cashier'],
+  },
+  'GET /api/sales': {
+    access: 'authenticated',
+    roles: ['owner', 'manager', 'cashier'],
+  },
+  'GET /api/sales/:id': {
+    access: 'authenticated',
+    roles: ['owner', 'manager', 'cashier'],
+  },
 };
 
 export const PROBE_ROUTE_POLICIES: Readonly<Record<string, RoutePolicy>> = {

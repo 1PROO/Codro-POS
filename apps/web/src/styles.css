@@ -369,3 +369,141 @@ td {
   max-height: 90vh;
   overflow-y: auto;
 }
+
+.pos-shell {
+  max-width: 1340px;
+}
+
+.pos-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.65fr) minmax(320px, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+
+@media (max-width: 960px) {
+  .pos-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+.pos-qty-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pos-qty-value {
+  min-width: 36px;
+  text-align: center;
+  font-weight: 700;
+}
+
+.pos-discount-input {
+  width: 96px;
+  padding: 6px 8px;
+  border: 1px solid #c5d0da;
+  border-radius: 6px;
+  font-size: 0.92rem;
+  font-family: inherit;
+}
+
+.pos-summary-box {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.pos-total-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.pos-grand-total {
+  padding-top: 10px;
+  border-top: 1px solid #cbd5e1;
+  font-size: 1.2rem;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.pos-change-row {
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: #047857;
+}
+
+.pos-remaining-row {
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: #b45309;
+}
+
+.pos-pay-btn {
+  width: 100%;
+  padding: 13px 16px;
+  font-size: 1.05rem;
+}
+
+.pos-receipt-card {
+  max-width: 680px;
+  width: 100%;
+  margin: 0 auto;
+}
+
+.pos-receipt-header-text {
+  text-align: center;
+  padding-bottom: 10px;
+  border-bottom: 1px dashed #cbd5e1;
+  margin-bottom: 12px;
+}
+
+.pos-receipt-footer-text {
+  text-align: center;
+  padding-top: 12px;
+  border-top: 1px dashed #cbd5e1;
+  margin-top: 14px;
+}
+
+.pos-manager-summary {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: #f1f5f9;
+  border: 1px solid #cbd5e1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pos-weight-modal {
+  max-width: 460px;
+}
+
+.pos-modal-preview {
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  color: #065f46;
+  border-radius: 8px;
+  padding: 10px 12px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-weight: 700;
+}
+
+.pos-notice-info {
+  background: #eff6ff;
+  color: #1e40af;
+  border: 1px solid #bfdbfe;
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-size: 0.88rem;
+}

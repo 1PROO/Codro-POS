@@ -626,6 +626,7 @@ export const sales = pgTable(
     cashierId: uuid('cashier_id').notNull(),
     invoiceNumber: bigint('invoice_number', { mode: 'bigint' }).notNull(),
     idempotencyKey: text('idempotency_key').notNull(),
+    idempotencyPayloadHash: text('idempotency_payload_hash'),
     status: text('status').$type<SaleStatus>().notNull(),
     paymentMethod: text('payment_method').$type<SalePaymentMethod>().notNull(),
     subtotalPiastres: bigint('subtotal_piastres', { mode: 'bigint' }).notNull(),

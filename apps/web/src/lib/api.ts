@@ -6,14 +6,22 @@ import type {
   CategoryDto,
   CreateCategoryRequest,
   CreateProductRequest,
+  CreateSaleRequest,
+  CreateSaleResponse,
   CreateScaleConfigRequest,
   CreateUserRequest,
+  GetCurrentShiftResponse,
+  GetSaleResponse,
   ImportCsvRequest,
   ImportCsvResponse,
   InferScaleConfigRequest,
   InferScaleConfigResponse,
+  ListSalesQuery,
+  ListSalesResponse,
   LoginRequest,
   MeResponse,
+  OpenShiftRequest,
+  OpenShiftResponse,
   ProductBarcodeDto,
   ProductCashierDto,
   ProductManagerDto,
@@ -413,4 +421,45 @@ export function listStockMovements(
     ? `/api/stock/movements?${new URLSearchParams({ productId }).toString()}`
     : '/api/stock/movements';
   return requestJson<{ movements: StockMovementDto[] }>(url);
+}
+
+// --- Shifts & Sales ---
+
+export function getCurrentShift(): Promise<GetCurrentShiftResponse> {
+  return requestJson<GetCurrentShiftResponse>('/api/shifts/current');
+}
+
+export function openShift(
+  payload: OpenShiftRequest,
+): Promise<OpenShiftResponse> {
+  return requestJson<OpenShiftResponse>('/api/shifts/open', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function createSale(
+  payload: CreateSaleRequest,
+): Promise<CreateSaleResponse> {
+  return requestJson<CreateSaleResponse>('/api/sales', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function listSales(params?: ListSalesQuery): Promise<ListSalesResponse> {
+  const qs = new URLSearchParams();
+  if (params?.shiftId !== undefined) {
+    qs.set('shiftId', params.shiftId);
+  }
+  if (params?.limit !== undefined) {
+    qs.set('limit', String(params.limit));
+  }
+  const queryString = qs.toString();
+  const url = queryString ? `/api/sales?${queryString}` : '/api/sales';
+  return requestJson<ListSalesResponse>(url);
+}
+
+export function getSale(id: string): Promise<GetSaleResponse> {
+  return requestJson<GetSaleResponse>(`/api/sales/${encodeURIComponent(id)}`);
 }
